@@ -152,6 +152,12 @@ jobs:
           ls -la $IPQ
           cat $IPQ/sha256sums || true
 
+      - name: Stamp the release
+        # One tag per build. A fixed tag would make every rebuild overwrite the
+        # previous release and its assets, so older images could never be
+        # downloaded again.
+        run: echo "STAMP=$(date '+%Y%m%d_%H%M%S')" >> "$GITHUB_ENV"
+
       - name: Upload images
         uses: actions/upload-artifact@v4
         with:
@@ -164,14 +170,28 @@ jobs:
           if-no-files-found: error
 
       - name: Publish release
-        if: github.event_name == 'workflow_dispatch' && inputs.make_release
-        uses: softprops/action-gh-release@v2
+        # Same policy as the PZ-L8 build: every green build on main becomes a
+        # downloadable release, so the four images are reachable without an
+        # account and survive the artifact retention window.
+        if: >-
+          success() && github.ref == 'refs/heads/main' &&
+          (github.event_name == 'push' ||
+           (github.event_name == 'workflow_dispatch' &&
+            github.event.inputs.make_release == 'true'))
+        uses: softprops/action-gh-release@v3.0.3
         with:
-          tag_name: h3c-${{ env.OPENWRT_REF }}
-          name: H3C Magic NSS (${{ env.OPENWRT_REF }})
+          tag_name: h3c-build-${{ env.STAMP }}
+          name: H3C Magic NSS ${{ env.STAMP }}
           body: |
             H3C Magic NX30 / RC3000 v1-v3, built on OpenWrt ${{ env.OPENWRT_REF }}
             with the NSS stack from this tree.
+
+            | Image | Device |
+            | --- | --- |
+            | `*h3c_magic-nx30*` | NX30 |
+            | `*h3c_magic-rc3000-v1*` | RC3000 v1 |
+            | `*h3c_magic-rc3000-v2*` | RC3000 v2 |
+            | `*h3c_magic-rc3000-v3*` | RC3000 v3 |
 
             Flash with the FlyFish-go U-Boot in place: `sysupgrade -n` on an
             existing OpenWrt, `sysupgrade -n -F <image>-squashfs-factory.ubi`
@@ -179,6 +199,7 @@ jobs:
           files: |
             openwrt/bin/targets/qualcommax/ipq50xx/*h3c*sysupgrade.bin
             openwrt/bin/targets/qualcommax/ipq50xx/*h3c*factory.ubi
+            openwrt/bin/targets/qualcommax/ipq50xx/*h3c*initramfs*
             openwrt/bin/targets/qualcommax/ipq50xx/sha256sums
           fail_on_unmatched_files: false
           draft: false
