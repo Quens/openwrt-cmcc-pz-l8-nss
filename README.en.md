@@ -231,6 +231,44 @@ one row in a chip table, reached only on ID `0xA5`.
 
 ---
 
+## Other boards: H3C Magic (NX30 / RC3000 / RT3000 / RW3000)
+
+Same NSS stack, four more device profiles. The boards are IPQ5018 + QCN6122, with
+WAN on the internal GE PHY (not behind the switch) and LAN on an external switch
+(QCA8337 on v1/NX30 and v2, RTL8367S on v3).
+
+| Device | Board | Switch | Driver |
+|---|---|---|---|
+| `h3c_magic-nx30` | NX30 (RT3000 / RW3000 share the hardware) | QCA8337, reset GPIO26 | `qca-ssdk` |
+| `h3c_magic-rc3000-v1` | RC3000 v1 | QCA8337, reset GPIO26 | `qca-ssdk` |
+| `h3c_magic-rc3000-v2` | RC3000 v2 | QCA8337, reset GPIO39 | `qca-ssdk` |
+| `h3c_magic-rc3000-v3` | RC3000 v3 | RTL8367S @0x1d | mainline DSA |
+
+**Flash [FlyFish-go's U-Boot](https://github.com/FlyFish-go/IPQ50XX-Uboot) first**,
+then it is a plain `sysupgrade` — the stock U-Boot's web updater only accepts a FIT
+behind an H3C header, which this tree does not produce. Build:
+
+```sh
+CONFIG=h3c_magic ./scripts/setup.sh /path/to/openwrt           # rc3000-v2
+CONFIG=h3c_magic DEVICE=h3c_magic-rc3000-v3 RESEED=1 \
+    ./scripts/setup.sh /path/to/openwrt                        # other revision
+```
+
+**The three QCA8337 boards drive their LAN switch through `qca-ssdk` + swconfig,
+exactly like the PZ-L8** (`swconfig dev switch1 show`): both CPU links stay
+untagged Ethernet, so Wi-Fi↔WAN *and* LAN↔WAN run in NSS. **v3 is the exception** —
+RTL8367S has no ssdk driver, so that one keeps mainline DSA and its LAN↔WAN stays
+on the host path.
+
+The switch initvals, reset GPIOs, port bitmaps, MAC numbering and the NAND
+layout are not guesses: they come from
+[FlyFish-go/H3C-RT3000-Product-R1](https://github.com/FlyFish-go/H3C-RT3000-Product-R1)
+(QSDK 11.5, hardware-validated). The provenance table and the **list of
+unverified items** are in [docs/H3C.md](docs/H3C.md) — read §5 before flashing,
+because **none of these boards has ever been run in this project**.
+
+---
+
 ## Wi-Fi defaults, which come up on their own
 
 A fresh flash is connectable without going through LuCI first.
@@ -625,17 +663,19 @@ later — or shipping an image that built fine and came up in English.
 ## Layout
 
 ```
-config/          .config seed (diffconfig output)
-docs/            engineering notes — start with FINDINGS.md; img/ holds the
-                 screenshots the READMEs use
+config/          .config seeds (diffconfig output): cmcc_pz-l8.config,
+                 h3c_magic.config
+docs/            engineering notes — start with FINDINGS.md; H3C.md records the
+                 H3C port; img/ holds the screenshots the READMEs use
 feed/            this project's packages: qca-nss-drv, -ecm, -clients, qca-mcs,
-                 nss-firmware, ipq-wifi, qca-ssdk-shell
+                 nss-firmware, ipq-wifi, qca-ssdk-shell, ipq-wifi-h3c_magic
 files/           rootfs overlay: nss-offload init scripts, the LuCI readouts,
                  the Chinese catalogue
 manifest/        the QSDK 14.0 revisions these sources are pinned to
 po/              LuCI translation source (compiled into the .lmo under files/)
 openwrt/
-  0001-*.patch   changes to files OpenWrt already ships
+  0001-*.patch   changes to files OpenWrt already ships (PZ-L8)
+  0002-*.patch   same, for the four H3C Magic profiles
   tree/          files OpenWrt does not have, copied in place
   feeds/         patches for packages from other feeds, copied once the feeds
                  exist

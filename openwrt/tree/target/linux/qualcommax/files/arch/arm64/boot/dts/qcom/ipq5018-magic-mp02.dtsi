@@ -1,0 +1,390 @@
+// SPDX-License-Identifier: GPL-2.0-or-later OR MIT
+/*
+ * H3C Magic NX30 / RC3000 v1 — board MP02.1
+ *
+ * Skeleton from FlyFish-go/H3C-Magic-NSS (branch h3c-magic), file
+ * target/linux/qualcommax/dts/ipq5018-magic-mp02.dtsi. The switch block below
+ * (initvals, reset GPIO, port bitmap) instead comes from the QSDK port
+ * FlyFish-go/H3C-RT3000-Product-R1, which carries it as OEM-extracted,
+ * hardware-validated FDT data - see docs/H3C.md section 2.
+ *
+ * Adaptations for the v25.12.5 baseline this tree builds on:
+ *   - gmac0/gmac1 are the nss-dp nodes dp1/dp2 here (upstream main renamed
+ *     them, and added the "qcom,nss-dp" dataplane in 25.12 already)
+ *   - wifi/wifi1 keep the 25.12 node model: qcom,rproc = <&q6_wcss_pdN>
+ *     plus qcom,bdf-addr, instead of the memory-region bindings main uses
+ *   - qcom,ath11k-fw-memory-mode = <1> and bdf/m3 addresses are the ones the
+ *     PZ-L8 port in this tree runs with on the same SoC + QCN6122 pair
+ *   - no boot-args on &q6v5_wcss: 25.12's q6-mpd driver does not parse it
+ *     (see "B3000 currently doesn't support passing bootargs" in the
+ *     upstream gl-b3000 dts of the same release)
+ */
+
+/dts-v1/;
+
+#include "ipq5018.dtsi"
+#include "ipq5018-ess.dtsi"
+#include "ipq5018-qcn6122.dtsi"
+#include "ipq5018-nss.dtsi"
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+#include <dt-bindings/leds/common.h>
+
+/ {
+	aliases {
+		serial0 = &blsp1_uart1;
+		label-mac-device = <&dp1>;
+		led-boot = &led_status_green;
+		led-failsafe = &led_status_red;
+		led-running = &led_status_green;
+		led-upgrade = &led_status_red;
+	};
+
+	chosen {
+		/* coherent_pool is 2M, as on the PZ-L8 port: the NSS stack
+		 * allocates its rings out of the coherent pool and 512K is not
+		 * enough once qca-nss-drv + both radios are up.
+		 */
+		bootargs-append = " root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=2M";
+		stdout-path = "serial0:115200n8";
+	};
+
+	keys {
+		compatible = "gpio-keys";
+		pinctrl-0 = <&button_pins>;
+		pinctrl-names = "default";
+
+		button-reset {
+			label = "reset";
+			gpios = <&tlmm 34 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_RESTART>;
+		};
+
+		button-wps {
+			label = "wps";
+			gpios = <&tlmm 38 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_WPS_BUTTON>;
+		};
+	};
+
+	leds {
+		compatible = "gpio-leds";
+		pinctrl-0 = <&led_pins>;
+		pinctrl-names = "default";
+
+		led_status_red: led-0 {
+			color = <LED_COLOR_ID_RED>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&tlmm 23 GPIO_ACTIVE_HIGH>;
+		};
+
+		led_status_green: led-1 {
+			color = <LED_COLOR_ID_GREEN>;
+			function = LED_FUNCTION_STATUS;
+			gpios = <&tlmm 24 GPIO_ACTIVE_HIGH>;
+		};
+	};
+};
+
+/* the stock TZ takes 4 MiB here (upstream reserves 2 MiB) */
+&tz_region {
+	reg = <0x0 0x4ac00000 0x0 0x400000>;
+};
+
+&sleep_clk {
+	clock-frequency = <32000>;
+};
+
+&xo_board_clk {
+	clock-div = <4>;
+	clock-mult = <1>;
+};
+
+&blsp1_uart1 {
+	status = "okay";
+
+	pinctrl-0 = <&serial_0_pins>;
+	pinctrl-names = "default";
+};
+
+&prng {
+	status = "okay";
+};
+
+&qfprom {
+	status = "okay";
+};
+
+&qpic_bam {
+	status = "okay";
+};
+
+&qpic_nand {
+	pinctrl-0 = <&qpic_pins>;
+	pinctrl-names = "default";
+	status = "okay";
+
+	flash@0 {
+		compatible = "spi-nand";
+		reg = <0>;
+		nand-ecc-engine = <&qpic_nand>;
+		nand-bus-width = <8>;
+
+		partitions {
+			compatible = "qcom,smem-part";
+
+			partition-0-art {
+				label = "0:art";
+				read-only;
+			};
+		};
+	};
+};
+
+&switch {
+	status = "okay";
+
+	switch_mac_mode = <MAC_MODE_SGMII_CHANNEL0>;
+
+	qcom,port_phyinfo {
+		/* MAC0 -> IPQ5018 internal GE PHY -> WAN RJ45 */
+		port@0 {
+			port_id = <1>;
+			mdiobus = <&mdio0>;
+			phy_address = <7>;
+		};
+
+		/* MAC1 ---SGMII---> QCA8337 CPU port.
+		 *
+		 * No mdiobus here, same as the PZ-L8 port: with one, ssdk
+		 * probes the attached PHY and programs the port as
+		 * PHY-attached, while this segment is a forced 1000/full
+		 * fixed link (the switch side declares fixed-link too).
+		 */
+		port@1 {
+			port_id = <2>;
+			forced-speed = <1000>;
+			forced-duplex = <1>;
+		};
+	};
+};
+
+/* MAC0 -> internal GE PHY: WAN, becomes eth0.
+ *
+ * No "label" property: qca-nss-dp names the netdev after it when present
+ * (see nss_dp_probe()), and the PZ-L8 side of this tree - the NSS init
+ * scripts, the LuCI hardware readout, 02_network's switch stanza - addresses
+ * the two GMACs as eth0/eth1. Keeping the label would name this one "wan" and
+ * leave eth0 to GMAC1 instead.
+ */
+&dp1 {
+	status = "okay";
+};
+
+/* MAC1 -> SGMII -> QCA8337 trunk: LAN, becomes eth1 */
+&dp2 {
+	status = "okay";
+
+	fixed-link {
+		speed = <1000>;
+		full-duplex;
+	};
+};
+
+&mdio0 {
+	status = "okay";
+};
+
+&mdio1 {
+	status = "okay";
+
+	pinctrl-0 = <&mdio1_pins>;
+	pinctrl-names = "default";
+	reset-gpios = <&tlmm 26 GPIO_ACTIVE_LOW>;
+
+	qca8337_1: ethernet-phy@1 {
+		reg = <1>;
+	};
+
+	qca8337_2: ethernet-phy@2 {
+		reg = <2>;
+	};
+
+	qca8337_3: ethernet-phy@3 {
+		reg = <3>;
+	};
+};
+
+/*
+ * External QCA8337, driven by qca-ssdk as ESS device 1 (swconfig "switch1").
+ *
+ * Values are the vendor ones for this board family, taken from the QSDK 11.5
+ * port (FlyFish-go/H3C-RT3000-Product-R1, ipq5000-nx30-hw-d.dts and
+ * ipq5000-rt3000.dts), which carries them as OEM-extracted FDT data and has
+ * them hardware-validated: reset on GPIO26, CPU port 6, the three populated
+ * LAN jacks on switch ports 2..4 (PHY 1..3), port 1 (PHY 0) not wired, and
+ * WAN not on this switch at all (switch_wan_bmp = 0).
+ *
+ * It is deliberately NOT a mainline DSA switch, same reasoning as the PZ-L8
+ * port in this tree: DSA puts a 2-byte QCA tag at offset 12 of every frame on
+ * the CPU link, NSS reads 0x80xx as the ethertype, exceptions all of it to the
+ * host (eth_rx_unknown_l3_protocol) and ECM cannot build an interface
+ * hierarchy over DSA user ports. With ssdk both CPU links stay plain untagged
+ * Ethernet, one per GMAC:
+ *
+ *   port 6 --SGMII-- uniphy -- GMAC1 -> eth1 -> br-lan   (LAN)
+ *   internal GE PHY          -- GMAC0 -> eth0 -> wan     (WAN)
+ *
+ * The ar8327 initvals are the same eight register writes the vendor writes at
+ * switch init. They are what makes the SGMII CPU port come up at all; the DSA
+ * version of this file had no way to express them.
+ */
+&ess_instance {
+	num_devices = <2>;
+
+	ess_switch1: ess-switch1@1 {
+		compatible = "qcom,ess-switch-qca83xx";
+		device_id = <1>;
+
+		switch_access_mode = "mdio";
+		mdio-bus = <&mdio1>;
+
+		reset_gpio = <&tlmm 26 0>;
+
+		qca,ar8327-initvals = <
+			0x00004 0x07600000	/* PORT0_PAD_MODE  */
+			0x00008 0x01000000	/* PORT5_PAD_MODE  */
+			0x0000c 0x00000080	/* PORT6_PAD_MODE  */
+			0x00010 0x002613a0	/* POWER_ON_STRAP  */
+			0x000e4 0x000aa545	/* MAC_POWER_SEL   */
+			0x000e0 0xc74164de	/* SGMII_CTRL      */
+			0x0007c 0x0000004e	/* PORT0_STATUS 1000M/full */
+			0x00094 0x0000004e	/* PORT6_STATUS 1000M/full */
+		>;
+
+		switch_cpu_bmp = <0x40>;	/* port 6                */
+		switch_lan_bmp = <0x1c>;	/* ports 2, 3, 4         */
+		switch_wan_bmp = <0x00>;	/* WAN is not on the switch */
+
+		/* LAN PHYs live on the switch: ports 2..4 -> PHY 1..3. Port 1
+		 * (PHY 0) is present in the package but not wired on this PCB.
+		 */
+		qcom,port_phyinfo {
+			port@0 {
+				port_id = <1>;
+				phy_address = <0>;
+			};
+
+			port@1 {
+				port_id = <2>;
+				phy_address = <1>;
+			};
+
+			port@2 {
+				port_id = <3>;
+				phy_address = <2>;
+			};
+
+			port@3 {
+				port_id = <4>;
+				phy_address = <3>;
+			};
+		};
+	};
+};
+
+&tlmm {
+	button_pins: button-state {
+		button-pins {
+			pins = "gpio34", "gpio38";
+			function = "gpio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+	};
+
+	led_pins: led-state {
+		pins = "gpio23", "gpio24";
+		function = "gpio";
+		drive-strength = <8>;
+		bias-disable;
+	};
+
+	mdio1_pins: mdio-state {
+		mdc-pins {
+			pins = "gpio36";
+			function = "mdc";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+
+		mdio-pins {
+			pins = "gpio37";
+			function = "mdio";
+			drive-strength = <8>;
+			bias-pull-up;
+		};
+	};
+
+	qpic_pins: qpic-state {
+		clock-pins {
+			pins = "gpio9";
+			function = "qspi_clk";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		cs-pins {
+			pins = "gpio8";
+			function = "qspi_cs";
+			drive-strength = <8>;
+			bias-disable;
+		};
+
+		data-pins {
+			pins = "gpio4", "gpio5", "gpio6", "gpio7";
+			function = "qspi_data";
+			drive-strength = <8>;
+			bias-disable;
+		};
+	};
+
+	serial_0_pins: uart0-state {
+		pins = "gpio28", "gpio29";
+		function = "blsp0_uart1";
+		drive-strength = <8>;
+		bias-disable;
+	};
+};
+
+&q6v5_wcss {
+	status = "okay";
+};
+
+&wifi {
+	/* IPQ5018 built-in 2.4 GHz radio */
+	qcom,rproc = <&q6_wcss_pd1>;
+	qcom,userpd-subsys-name = "q6v5_wcss_userpd1";
+	qcom,ath11k-calibration-variant = "H3C-Magic-NX30";
+	qcom,ath11k-fw-memory-mode = <1>;
+	qcom,bdf-addr = <0x4c400000>;
+
+	ieee80211-freq-limit = <2400000 2483000>;
+
+	status = "okay";
+};
+
+&wifi1 {
+	/* QCN6122 5 GHz, user PD 2 */
+	qcom,rproc = <&q6_wcss_pd2>;
+	qcom,userpd-subsys-name = "q6v5_wcss_userpd2";
+	qcom,ath11k-calibration-variant = "H3C-Magic-NX30";
+	qcom,ath11k-fw-memory-mode = <1>;
+	qcom,bdf-addr = <0x4d100000>;
+	qcom,m3-dump-addr = <0x4df00000>;
+
+	ieee80211-freq-limit = <5150000 5850000>;
+
+	status = "okay";
+};

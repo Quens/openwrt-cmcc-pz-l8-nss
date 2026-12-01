@@ -1,0 +1,253 @@
+diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
+index 7fab522..8deda68 100644
+--- a/target/linux/qualcommax/image/ipq50xx.mk
++++ b/target/linux/qualcommax/image/ipq50xx.mk
+@@ -32,6 +32,80 @@ define Device/cmcc_pz-l8
+ endef
+ TARGET_DEVICES += cmcc_pz-l8
+ 
++# H3C Magic NX30 / RC3000 family (IPQ5018 + QCN6122). LAN hangs off an external
++# switch: QCA8337 on the first three profiles, driven by qca-ssdk like the PZ-L8
++# here; RTL8367S on v3, which ssdk cannot drive and which therefore keeps
++# mainline DSA. One profile per hardware revision - the DTBs are not
++# interchangeable (different switch, reset GPIO, GPIO map and BDF).
++
++define Device/h3c_magic-nx30
++	$(call Device/FitImageLzma)
++	$(call Device/UbiFit)
++	DEVICE_VENDOR := H3C
++	DEVICE_MODEL := Magic NX30
++	DEVICE_DTS_CONFIG := config@mp02.1
++	SOC := ipq5018
++	BLOCKSIZE := 128k
++	PAGESIZE := 2048
++	IMAGE_SIZE := 40960k
++	NAND_SIZE := 128m
++	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 \
++		kmod-leds-gpio \
++		ipq-wifi-h3c_magic-nx30
++endef
++TARGET_DEVICES += h3c_magic-nx30
++
++define Device/h3c_magic-rc3000-v1
++	$(call Device/FitImageLzma)
++	$(call Device/UbiFit)
++	DEVICE_VENDOR := H3C
++	DEVICE_MODEL := Magic RC3000 v1
++	DEVICE_DTS_CONFIG := config@mp02.1
++	SOC := ipq5018
++	BLOCKSIZE := 128k
++	PAGESIZE := 2048
++	IMAGE_SIZE := 40960k
++	NAND_SIZE := 128m
++	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 \
++		kmod-leds-gpio \
++		ipq-wifi-h3c_magic-rc3000-v1
++endef
++TARGET_DEVICES += h3c_magic-rc3000-v1
++
++define Device/h3c_magic-rc3000-v2
++	$(call Device/FitImageLzma)
++	$(call Device/UbiFit)
++	DEVICE_VENDOR := H3C
++	DEVICE_MODEL := Magic RC3000 v2
++	DEVICE_DTS_CONFIG := config@mp03.1
++	SOC := ipq5018
++	BLOCKSIZE := 128k
++	PAGESIZE := 2048
++	IMAGE_SIZE := 40960k
++	NAND_SIZE := 128m
++	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 \
++		kmod-leds-gpio \
++		ipq-wifi-h3c_magic-rc3000-v2
++endef
++TARGET_DEVICES += h3c_magic-rc3000-v2
++
++define Device/h3c_magic-rc3000-v3
++	$(call Device/FitImageLzma)
++	$(call Device/UbiFit)
++	DEVICE_VENDOR := H3C
++	DEVICE_MODEL := Magic RC3000 v3
++	DEVICE_DTS_CONFIG := config@mp03.1-c2
++	SOC := ipq5018
++	BLOCKSIZE := 128k
++	PAGESIZE := 2048
++	IMAGE_SIZE := 40960k
++	NAND_SIZE := 128m
++	DEVICE_PACKAGES := ath11k-firmware-ipq5018-qcn6122 \
++		kmod-leds-gpio \
++		ipq-wifi-h3c_magic-rc3000-v3
++endef
++TARGET_DEVICES += h3c_magic-rc3000-v3
++
+ define Device/elecom_wrc-x3000gs2
+ 	$(call Device/FitImageLzma)
+ 	DEVICE_VENDOR := ELECOM
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
+index 76dfdd5..5e9be07 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
+@@ -16,6 +16,26 @@ ipq50xx_setup_interfaces()
+ 	glinet,gl-b3000)
+ 		ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
+ 		;;
++	h3c,magic-nx30|\
++	h3c,magic-rc3000-v1|\
++	h3c,magic-rc3000-v2)
++		# External QCA8337 driven by qca-ssdk (device_id 1, swconfig
++		# "switch1"), same shape as the PZ-L8 above: one untagged CPU
++		# link per GMAC so NSS sees plain Ethernet and can offload.
++		#   vlan 1: switch ports 2 3 4 + 6 -> eth1 -> br-lan
++		#   WAN    is GMAC0 + the internal GE PHY, i.e. plain eth0
++		# Port 1 exists on the switch package but is not wired on these
++		# boards, so it is absent from the VLAN.
++		ucidef_add_switch "switch1" \
++			"6u@eth1" "2:lan:1" "3:lan:2" "4:lan:3"
++		ucidef_set_interfaces_lan_wan "eth1" "eth0"
++		;;
++	h3c,magic-rc3000-v3)
++		# RTL8367S has no ssdk support, so this board keeps mainline DSA
++		# (rtl8365mb): the user ports are lan1..lan3 and the WAN netdev
++		# is the standalone GMAC0 port, eth0.
++		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "eth0"
++		;;
+ 	cmcc,pz-l8)
+ 		# External QCA8337 driven by qca-ssdk/swconfig (device_id 1).
+ 		# Two *untagged* CPU links, one per GMAC, so that the NSS
+@@ -40,9 +60,42 @@ ipq50xx_setup_interfaces()
+ 	esac
+ }
+ 
++ipq50xx_setup_macs()
++{
++	local board="$1"
++	local label_mac=""
++
++	case $board in
++	h3c,magic-nx30|\
++	h3c,magic-rc3000-v1|\
++	h3c,magic-rc3000-v2|\
++	h3c,magic-rc3000-v3)
++		# The label MAC lives in the stock U-Boot environment as plain
++		# ASCII: WAN = base, LAN = base + 1, radios +2 / +3 (applied in
++		# 11-ath11k-caldata). Same numbering the QSDK port derives from
++		# ethaddr. mtd_get_mac_ascii scans the partition bytewise, which
++		# is what works here: the OEM environment has no CRC that
++		# fw_printenv would accept.
++		label_mac=$(mtd_get_mac_ascii 0:appsblenv ethaddr)
++		# the OEM/U-Boot table spells it in upper case; the smem-part
++		# parser lower-cases it after the DT label. Accept either.
++		[ -n "$label_mac" ] || label_mac=$(mtd_get_mac_ascii 0:APPSBLENV ethaddr)
++		[ -n "$label_mac" ] || return 0
++		ucidef_set_interface_macaddr "wan" "$label_mac"
++		# lan gets it as an interface macaddr: config_generate turns that
++		# into the br-lan / per-port device entry, which is the path this
++		# tree actually consumes. (ucidef_set_network_device_mac writes a
++		# board.json object nothing reads - the QSDK port hit the same.)
++		ucidef_set_interface_macaddr "lan" "$(macaddr_add "$label_mac" 1)"
++		ucidef_set_label_macaddr "$label_mac"
++		;;
++	esac
++}
++
+ board_config_update
+ board=$(board_name)
+ ipq50xx_setup_interfaces $board
++ipq50xx_setup_macs $board
+ board_config_flush
+ 
+ exit 0
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
+index f050843..65ba921 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
++++ b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
+@@ -4,6 +4,29 @@
+ 
+ . /lib/functions/caldata.sh
+ 
++# H3C Magic NX30 / RC3000: pull this board's calibration out of ART and give
++# each radio the address the OEM numbering gives it (2.4G = factory +2,
++# 5G = factory +3, WAN keeps the factory address - same derivation the QSDK
++# port's lib/rt3000/mac.sh does).
++#
++# Two names are tried for both lookups because the spelling depends on how far
++# the bootloader table got translated: the OEM/U-Boot table says "0:ART" and
++# "0:APPSBLENV" (see the vendor mtdparts string), while mainline's smem-part
++# parser renames partitions after the DT labels, which are lower case here.
++h3c_magic_caldata() {
++	local offset="$1" incr="$2" part=0:art mac
++
++	[ -n "$(find_mtd_index "$part")" ] || part=0:ART
++	caldata_extract "$part" "$offset" 0x20000
++
++	mac=$(mtd_get_mac_ascii 0:appsblenv ethaddr)
++	[ -n "$mac" ] || mac=$(mtd_get_mac_ascii 0:APPSBLENV ethaddr)
++	[ -n "$mac" ] || return 0
++
++	ath11k_patch_mac $(macaddr_add "$mac" "$incr") 0
++	ath11k_set_macflag
++}
++
+ board=$(board_name)
+ 
+ case "$FIRMWARE" in
+@@ -15,6 +38,12 @@ case "$FIRMWARE" in
+ 		ath11k_remove_regdomain
+ 		ath11k_set_macflag
+ 		;;
++	h3c,magic-nx30|\
++	h3c,magic-rc3000-v1|\
++	h3c,magic-rc3000-v2|\
++	h3c,magic-rc3000-v3)
++		h3c_magic_caldata 0x1000 2
++		;;
+ 	elecom,wrc-x3000gs2|\
+ 	iodata,wn-dax3000gr|\
+ 	zyxel,scr50axe)
+@@ -66,6 +95,12 @@ case "$FIRMWARE" in
+ 		ath11k_remove_regdomain
+ 		ath11k_set_macflag
+ 		;;
++	h3c,magic-nx30|\
++	h3c,magic-rc3000-v1|\
++	h3c,magic-rc3000-v2|\
++	h3c,magic-rc3000-v3)
++		h3c_magic_caldata 0x26800 3
++		;;
+ 	elecom,wrc-x3000gs2|\
+ 	iodata,wn-dax3000gr|\
+ 	zyxel,scr50axe)
+diff --git a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+index 7f00567..9b4fb53 100644
+--- a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
++++ b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
+@@ -245,6 +245,17 @@ platform_do_upgrade() {
+ 		remove_oem_ubi_volume wifi_fw
+ 		nand_do_upgrade "$1"
+ 		;;
++	h3c,magic-nx30|\
++	h3c,magic-rc3000-v1|\
++	h3c,magic-rc3000-v2|\
++	h3c,magic-rc3000-v3)
++		# Single rootfs in the UBI volume the FlyFish-go U-Boot boots
++		# from; the stock A/B pair is not preserved, so sysupgrade is
++		# -n only.
++		CI_UBIPART="rootfs"
++		remove_oem_ubi_volume ubi_rootfs
++		nand_do_upgrade "$1"
++		;;
+ 	*)
+ 		default_do_upgrade "$1"
+ 		;;
+diff --git a/target/linux/qualcommax/ipq50xx/config-default b/target/linux/qualcommax/ipq50xx/config-default
+index 33e5611..69e8029 100644
+--- a/target/linux/qualcommax/ipq50xx/config-default
++++ b/target/linux/qualcommax/ipq50xx/config-default
+@@ -10,6 +10,7 @@ CONFIG_NET_DEVLINK=y
+ CONFIG_NET_DSA=y
+ CONFIG_NET_DSA_QCA8K=y
+ CONFIG_NET_DSA_QCA8K_LEDS_SUPPORT=y
++CONFIG_NET_DSA_RTL8365MB=y
+ CONFIG_NET_DSA_TAG_QCA=y
+ CONFIG_PHYLINK=y
+ CONFIG_PHY_QCOM_M31_USB=y

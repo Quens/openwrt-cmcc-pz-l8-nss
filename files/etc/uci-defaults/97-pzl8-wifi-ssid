@@ -1,7 +1,11 @@
 #!/bin/sh
-# Append the board's own MAC suffix to the shipped SSIDs, so two PZ-L8s running
-# this image do not both call themselves PZ-L8-5G.  Same scheme as the vendor
-# image: the last two bytes of the MAC, uppercase, no separator.
+# Append the board's own MAC suffix to the shipped SSIDs, so two boards running
+# this image do not both call themselves the same name.  Same scheme as the
+# vendor image: the last two bytes of the MAC, uppercase, no separator.
+#
+# The shipped /etc/config/wireless is the PZ-L8 one (PZ-L8-2G / PZ-L8-5G) and is
+# shared with the H3C Magic images, so the prefix is picked from the board
+# instead of being baked into the file: H3C-2G-XXXX on an H3C board.
 #
 # Only rewrites an SSID that is still exactly what the image shipped.  After a
 # sysupgrade that kept configuration this script runs again, and must not
@@ -21,14 +25,20 @@ done
 sfx=$(echo "$mac" | tr 'a-z' 'A-Z' | awk -F: '{print $5 $6}')
 [ -n "$sfx" ] || exit 1
 
+case "$(tr '\0' '\n' < /proc/device-tree/compatible 2>/dev/null | head -n 1)" in
+	h3c,*) prefix=H3C ;;
+	*)     prefix=PZ-L8 ;;
+esac
+
 changed=0
 for r in 0 1; do
 	cur=$(uci -q get wireless.default_radio${r}.ssid) || continue
 	case "$cur" in
-		PZ-L8-2G|PZ-L8-5G) ;;
+		PZ-L8-2G) want="${prefix}-2G" ;;
+		PZ-L8-5G) want="${prefix}-5G" ;;
 		*) continue ;;
 	esac
-	uci set wireless.default_radio${r}.ssid="${cur}-${sfx}"
+	uci set wireless.default_radio${r}.ssid="${want}-${sfx}"
 	changed=1
 done
 

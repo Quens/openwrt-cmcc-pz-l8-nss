@@ -3,3 +3,5 @@
 * text=auto eol=lf
 *.patch -text
 *.bin -text
+*.ipq5018 -text
+*.qcn6122 -text

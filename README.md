@@ -187,6 +187,41 @@ bootloader 写的 UBI（`-74 EUCLEAN`）。8 是补丁作者在自己 V2 板子�
 
 ---
 
+## 其它机型：H3C Magic（NX30 / RC3000 / RT3000 / RW3000）
+
+同一套 NSS 栈，多四个设备 profile。板子是 IPQ5018 + QCN6122，WAN 走内置 GE PHY
+（不经过交换机），LAN 挂外置交换机（v1/NX30、v2 是 QCA8337，v3 是 RTL8367S）。
+
+| 设备名 | 机型 | 交换机 | 驱动 |
+|---|---|---|---|
+| `h3c_magic-nx30` | NX30（含 RT3000 / RW3000 同硬件批次） | QCA8337，复位 GPIO26 | `qca-ssdk` |
+| `h3c_magic-rc3000-v1` | RC3000 v1 | QCA8337，复位 GPIO26 | `qca-ssdk` |
+| `h3c_magic-rc3000-v2` | RC3000 v2 | QCA8337，复位 GPIO39 | `qca-ssdk` |
+| `h3c_magic-rc3000-v3` | RC3000 v3 | RTL8367S @0x1d | mainline DSA |
+
+**要先刷 [FlyFish-go 的 U-Boot](https://github.com/FlyFish-go/IPQ50XX-Uboot)**，
+之后才是普通的 `sysupgrade`——原厂 U-Boot 的网页升级只收带 H3C 校验头的 FIT，
+本树不生成那种包。构建：
+
+```sh
+CONFIG=h3c_magic ./scripts/setup.sh /path/to/openwrt           # 默认 rc3000-v2
+CONFIG=h3c_magic DEVICE=h3c_magic-rc3000-v3 RESEED=1 \
+    ./scripts/setup.sh /path/to/openwrt                        # 换 revision
+```
+
+**三块 QCA8337 的板子和 PZ-L8 一样走 `qca-ssdk` + swconfig**，LAN 在
+`switch1` 上（`swconfig dev switch1 show`），两条 CPU 链路都是无 tag 的普通
+以太网，WiFi↔WAN 与 LAN↔WAN 都在 NSS 里。**v3 例外**：RTL8367S 没有 ssdk
+驱动，仍是 mainline DSA，那台机器的 LAN ↔ WAN 走主机转发。
+
+交换机初始化值、复位脚、端口位图、MAC 编号、NAND 分区都不是猜的，来自
+[FlyFish-go/H3C-RT3000-Product-R1](https://github.com/FlyFish-go/H3C-RT3000-Product-R1)
+（QSDK 11.5 实机验证）；来源对照表与**未验证项清单**都在
+[docs/H3C.md](docs/H3C.md) —— 那批板子在本项目里**一次都没有上过真机**，
+刷之前先看 §5。
+
+---
+
 ## 开箱即用的无线配置
 
 刷完就能连，不需要先进 LuCI 配一遍。
@@ -528,15 +563,16 @@ workflow 在 `defconfig` 之后会重新校验这些符号，所以种子要是�
 ## 目录结构
 
 ```
-config/          .config 种子（diffconfig 输出）
-docs/            工程笔记——先看 FINDINGS.md；img/ 是 README 里的截图
+config/          .config 种子（diffconfig 输出）：cmcc_pz-l8.config、h3c_magic.config
+docs/            工程笔记——先看 FINDINGS.md；H3C.md 是 H3C 机型的移植记录
 feed/            本项目的包：qca-nss-drv、-ecm、-clients、qca-mcs、
-                 nss-firmware、ipq-wifi、qca-ssdk-shell
+                 nss-firmware、ipq-wifi、qca-ssdk-shell、ipq-wifi-h3c_magic
 files/           rootfs 覆盖层：nss-offload 启动脚本、LuCI 硬件读数、中文 catalog
 manifest/        这些源码锁定到的 QSDK 14.0 revision
 po/              LuCI 翻译源（编译成 files/ 下的 .lmo）
 openwrt/
-  0001-*.patch   对 OpenWrt 已有文件的修改
+  0001-*.patch   对 OpenWrt 已有文件的修改（PZ-L8）
+  0002-*.patch   同上，H3C Magic 四个设备
   tree/          OpenWrt 没有的文件，原样拷贝
   feeds/         给其他 feed 里的包打的补丁，feeds 装好之后再拷贝
 scripts/setup.sh 把以上全部应用到一棵干净的源码树

@@ -1,15 +1,21 @@
 #!/bin/bash
-# Turn a clean OpenWrt v25.12.5 checkout into a buildable pz-l8 NSS tree.
+# Turn a clean OpenWrt v25.12.5 checkout into a buildable NSS tree
+# (CMCC PZ-L8, or one of the H3C Magic boards).
 #
 # Usage:  scripts/setup.sh /path/to/openwrt
+#         CONFIG=h3c_magic DEVICE=h3c_magic-rc3000-v3 scripts/setup.sh /path/to/openwrt
 #
 # Everything this project changes falls into five buckets:
 #   1. edits to files OpenWrt already ships   -> openwrt/0001-cmcc-pz-l8-nss.patch
+#                                                openwrt/0002-h3c-magic-nss.patch
 #   2. files OpenWrt does not have            -> openwrt/tree/, copied in place
 #   3. our own packages                       -> feed/, wired in as a feed
 #   4. patches to packages in other feeds     -> openwrt/feeds/, copied once the
 #                                                feeds exist
 #   5. rootfs overlay + config seed           -> files/, config/
+#
+# CONFIG picks the seed in config/ (default: cmcc_pz-l8) and DEVICE overrides
+# the device profile inside it, e.g. for the other H3C revisions.
 #
 # Idempotent: re-running on an already-prepared tree is a no-op for 1 and safe
 # for the rest, including .config - an existing one is kept, so a menuconfig
@@ -19,6 +25,9 @@ set -euo pipefail
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 OW=${1:?usage: $0 /path/to/openwrt}
 OW=$(cd "$OW" && pwd)
+
+CONFIG_NAME=${CONFIG:-cmcc_pz-l8}
+DEVICE=${DEVICE:-}
 
 say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 
@@ -30,18 +39,22 @@ if [ -d "$OW/.git" ]; then
     say "OpenWrt base: $have"
     if [ "$have" != "v25.12.5" ]; then
         echo "WARNING: this project is developed against v25.12.5."
-        echo "         Patch 1 is a plain diff and will likely fail elsewhere."
+        echo "         The patches are plain diffs and will likely fail elsewhere."
     fi
 fi
 
 # ---------------------------------------------------------------- 2. tracked edits
 say "Applying edits to upstream files"
-PATCH="$HERE/openwrt/0001-cmcc-pz-l8-nss.patch"
-if git -C "$OW" apply --reverse --check "$PATCH" 2>/dev/null; then
-    echo "already applied, skipping"
-else
-    git -C "$OW" apply --verbose "$PATCH"
-fi
+for p in 0001-cmcc-pz-l8-nss.patch 0002-h3c-magic-nss.patch; do
+    PATCH="$HERE/openwrt/$p"
+    [ -f "$PATCH" ] || continue
+    if git -C "$OW" apply --reverse --check "$PATCH" 2>/dev/null; then
+        echo "  $p: already applied, skipping"
+    else
+        echo "  $p:"
+        git -C "$OW" apply --verbose "$PATCH"
+    fi
+done
 
 # ---------------------------------------------------------------- 3. new files
 say "Copying files that do not exist upstream"
@@ -84,13 +97,35 @@ chmod +x "$OW"/files/etc/init.d/* 2>/dev/null || true
 chmod +x "$OW"/files/usr/libexec/rpcd/* 2>/dev/null || true
 
 # ---------------------------------------------------------------- 7. config
+SEED="$HERE/config/$CONFIG_NAME.config"
+[ -f "$SEED" ] || { echo "no such config seed: $SEED"; exit 1; }
+
 # An existing .config is someone's menuconfig session and is left alone.
-# RESEED=1 throws it away and starts from the seed again.
+# RESEED=1 throws it away and starts from the seed again - which is also what
+# a DEVICE override needs, since the override is applied to the seed.
+if [ -n "$DEVICE" ] && [ "${RESEED:-0}" != 1 ]; then
+    say "DEVICE=$DEVICE given, re-seeding .config"
+    RESEED=1
+fi
+
 if [ -f "$OW/.config" ] && [ "${RESEED:-0}" != 1 ]; then
     say "Keeping the existing .config  (RESEED=1 to replace it with the seed)"
 else
-    say "Seeding .config"
-    cp "$HERE/config/cmcc_pz-l8.config" "$OW/.config"
+    say "Seeding .config from $CONFIG_NAME"
+    cp "$SEED" "$OW/.config"
+
+    if [ -n "$DEVICE" ]; then
+        # Swap the device profile and the matching board-data package.  Both
+        # lines are rewritten through a temp file: sed -i is not portable
+        # between the CI container and macOS.
+        tmp="$OW/.config.tmp"
+        sed -e "s|^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_.*=y\$|CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_${DEVICE}=y|" \
+            -e "s|^CONFIG_PACKAGE_ipq-wifi-h3c_magic-[a-z0-9-]*=y\$|CONFIG_PACKAGE_ipq-wifi-${DEVICE}=y|" \
+            "$OW/.config" > "$tmp"
+        mv "$tmp" "$OW/.config"
+        echo "  device: $DEVICE"
+        grep -E "^CONFIG_(TARGET_qualcommax_ipq50xx_DEVICE|PACKAGE_ipq-wifi)" "$OW/.config" || true
+    fi
 fi
 
 # Always run this: it fills in defaults for anything new since the config was
@@ -121,4 +156,4 @@ fi
 
 say "Ready.  Build with:  cd $OW && make -j\$(nproc)"
 echo "        Pick packages with:  cd $OW && make menuconfig"
-echo "        Keep your selection: cd $OW && ./scripts/diffconfig.sh > $HERE/config/cmcc_pz-l8.config"
+echo "        Keep your selection: cd $OW && ./scripts/diffconfig.sh > $HERE/config/$CONFIG_NAME.config"
