@@ -123,11 +123,16 @@ jobs:
             CONFIG_PACKAGE_kmod-qca-nss-dp \
             CONFIG_PACKAGE_nss-firmware-ipq50xx \
             CONFIG_NSS_DRV_WIFIOFFLOAD_ENABLE \
-            CONFIG_NSS_FIRMWARE_VERSION_12_5 \
-            CONFIG_NET_DSA_QCA8K \
-            CONFIG_NET_DSA_RTL8365MB
+            CONFIG_NSS_FIRMWARE_VERSION_12_5
           do
             grep -q "^${sym}=y" .config || { echo "MISSING: $sym"; missing=1; }
+          done
+          # The DSA switch drivers are kernel symbols: they live in the
+          # subtarget's config-default and never reach the top-level .config,
+          # so check the source file the patch edits instead.
+          for sym in CONFIG_NET_DSA_QCA8K CONFIG_NET_DSA_RTL8365MB; do
+            grep -q "^${sym}=y" target/linux/qualcommax/ipq50xx/config-default \
+              || { echo "MISSING in config-default: $sym"; missing=1; }
           done
           exit $missing
 
