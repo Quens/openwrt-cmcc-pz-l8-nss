@@ -165,7 +165,6 @@ jobs:
           path: |
             openwrt/bin/targets/qualcommax/ipq50xx/*h3c*sysupgrade.bin
             openwrt/bin/targets/qualcommax/ipq50xx/*h3c*factory.ubi
-            openwrt/bin/targets/qualcommax/ipq50xx/*h3c*initramfs*
             openwrt/bin/targets/qualcommax/ipq50xx/sha256sums
           if-no-files-found: error
 
@@ -199,7 +198,6 @@ jobs:
           files: |
             openwrt/bin/targets/qualcommax/ipq50xx/*h3c*sysupgrade.bin
             openwrt/bin/targets/qualcommax/ipq50xx/*h3c*factory.ubi
-            openwrt/bin/targets/qualcommax/ipq50xx/*h3c*initramfs*
             openwrt/bin/targets/qualcommax/ipq50xx/sha256sums
           fail_on_unmatched_files: false
           draft: false
