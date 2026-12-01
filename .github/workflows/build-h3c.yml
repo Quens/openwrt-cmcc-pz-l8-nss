@@ -81,21 +81,35 @@ jobs:
         # One build covers all four revisions: they share the kernel and only
         # differ in DTB + BDF, so selecting every profile costs a few hundred
         # kB and saves four full builds.
+        #
+        # "Target Profile" is a kconfig choice - a plain .config can only name
+        # one device, and appending more lines just makes the last one win.
+        # Multi-device builds therefore switch to TARGET_MULTI_PROFILE and set
+        # the per-device symbols from the "Target Devices" menu instead, which
+        # carry a second DEVICE_ in their name (TARGET_DEVICE_<conf>_<profile>).
+        # TARGET_PER_DEVICE_ROOTFS then gives each image only its own board
+        # data, instead of every selected profile's ipq-wifi package.
         run: |
           set -euo pipefail
-          # CONFIG picks the seed in config/: the H3C seed already selects
-          # rc3000-v2, and the loop below adds the other three.
           CONFIG=h3c_magic pzl8-nss/scripts/setup.sh "$GITHUB_WORKSPACE/openwrt"
           cd openwrt
-          for dev in h3c_magic-nx30 h3c_magic-rc3000-v1 h3c_magic-rc3000-v3; do
-            echo "CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_${dev}=y" >> .config
-            echo "CONFIG_PACKAGE_ipq-wifi-${dev}=y" >> .config
-          done
+          # Drop the seed's single-profile choice and its global ipq-wifi pick;
+          # both would fight the multi-device selection below.
+          sed -i -e '/^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_/d' \
+                 -e '/^CONFIG_PACKAGE_ipq-wifi-h3c_magic-/d' .config
+          {
+            echo "CONFIG_TARGET_MULTI_PROFILE=y"
+            echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
+            for dev in nx30 rc3000-v1 rc3000-v2 rc3000-v3; do
+              echo "CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_h3c_magic-${dev}=y"
+            done
+          } >> .config
           make defconfig
-          grep -E '^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_' .config
+          grep -E '^CONFIG_TARGET_(MULTI_PROFILE|PER_DEVICE_ROOTFS)=' .config
+          grep -cE '^CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_h3c_magic-.*=y$' .config
           for dev in nx30 rc3000-v1 rc3000-v2 rc3000-v3; do
-            grep -q "^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_h3c_magic-${dev}=y" .config \
-              || { echo "MISSING device: h3c_magic-${dev}"; exit 1; }
+            grep -q "^CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_h3c_magic-${dev}=y" .config \
+              || { echo "MISSING device: h3c_magic-${dev}"; grep -E '^CONFIG_TARGET_' .config; exit 1; }
           done
 
       - name: Verify the expected packages are selected
