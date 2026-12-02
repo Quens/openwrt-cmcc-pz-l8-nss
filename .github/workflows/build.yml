@@ -113,7 +113,14 @@ jobs:
           set -euo pipefail
           pzl8-nss/scripts/setup.sh "$GITHUB_WORKSPACE/openwrt"
           cd openwrt
-          sed -i '/^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_/d' .config
+          # setup.sh has just run a single-device defconfig, which installs that
+          # device's board data as =y (the target metadata gives every package a
+          # "default y if DEFAULT_<pkg>" and the device symbol selects it).
+          # Drop both the device choice and that pick, so the multi-device pass
+          # below recomputes it as =m - built, but installed only into the
+          # per-device rootfs.  Leaving it at =y is what killed the last build.
+          sed -i -e '/^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_/d' \
+                 -e '/^CONFIG_PACKAGE_ipq-wifi-[^=]*=y$/d' .config
           {
             echo "CONFIG_TARGET_MULTI_PROFILE=y"
             echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
