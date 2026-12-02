@@ -188,5 +188,5 @@ CONFIG=h3c_magic DEVICE=h3c_magic-rc3000-v3 RESEED=1 \
     ./scripts/setup.sh /path/to/openwrt                       # 换 revision
 ```
 
-或者直接让 CI 跑：`Build H3C Magic (NSS)` 这个 workflow 一次构建全部四个
-revision（共用内核，只有 DTB + BDF 不同）。
+或者直接让 CI 跑：`Build NSS images (PZ-L8 + H3C Magic)` 一次构建 PZ-L8 与全部四个
+revision（共用内核，只有 DTB + BDF 不同），发布也是一条 release 带全部机型。

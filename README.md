@@ -464,7 +464,12 @@ po2lmo po/pzl8.zh-cn.po files/usr/lib/lua/luci/i18n/pzl8.zh-cn.lmo
 
 `main` 上每次构建成功都会发布一个 [release](../../releases)。镜像同时也作为 run
 artifact 附在构建上，但 artifact 会过期，release 不会。Pull request 会构建但不
-发布；手动运行 **Build CMCC PZ-L8 (NSS)** 时可以取消勾选 `make_release`。
+发布；手动运行 **Build NSS images (PZ-L8 + H3C Magic)** 时可以取消勾选
+`make_release`。
+
+PZ-L8 与四个 H3C Magic revision 在同一个 workflow 里一次构建完，共用内核、只有
+DTB 与 BDF 不同，所以发布也是一条 release 带全部机型。代价是耦合：H3C 的 DTB 坏
+了，PZ-L8 这次也发不出来。
 
 U-Boot 恢复 FIT 由 CI 用同一次构建出的 factory 镜像现做，并且**超过 bootloader
 的 32 MiB 上限就让构建失败**——与其发布一个到用的时候才被拒的文件，不如当场报错。

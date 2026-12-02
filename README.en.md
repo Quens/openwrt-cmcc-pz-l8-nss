@@ -552,8 +552,13 @@ build tree. The server merges **every** `.lmo` for the requested language in
 
 Every green build of `main` publishes a [release](../../releases). The images are
 also attached to the run as artifacts, but artifacts expire and releases do not.
-Pull requests build without publishing; a manual run of **Build CMCC PZ-L8
-(NSS)** can opt out by unticking `make_release`.
+Pull requests build without publishing; a manual run of **Build NSS images
+(PZ-L8 + H3C Magic)** can opt out by unticking `make_release`.
+
+The PZ-L8 and the four H3C Magic revisions are built by one workflow in one
+pass — same kernel, only the DTB and BDF differ — so a single release carries
+every device. The trade-off is coupling: a broken H3C DTB also costs the PZ-L8
+its release that day.
 
 The U-Boot recovery FIT is built by CI from the same factory image it publishes,
 and **the build fails if it grows past the bootloader's 32 MiB limit** — better a

@@ -1,11 +1,21 @@
-name: Build CMCC PZ-L8 (NSS)
+name: Build NSS images (PZ-L8 + H3C Magic)
 
+# One tree, one build, one release: the CMCC PZ-L8 and the four H3C Magic
+# revisions share the kernel and the whole NSS stack, and only differ in DTB,
+# BDF and (on three of them) the switch driver.  Building them together keeps
+# a single "latest" release, so neither family can hide the other, and halves
+# the runner time of two separate 55-minute builds.
+#
+# The cost of that choice is coupling: a broken H3C DTB fails the run and the
+# PZ-L8 images do not get published either.  If that ever becomes annoying,
+# split the device list, not the workflow.
 on:
   push:
     branches: [ main ]
     paths-ignore: [ 'docs/**', 'README.md', '**.md' ]
   pull_request:
     branches: [ main ]
+    paths-ignore: [ 'docs/**', 'README.md', '**.md' ]
   workflow_dispatch:
     inputs:
       openwrt_ref:
@@ -17,15 +27,13 @@ on:
         type: boolean
         required: false
         default: true
-      ssh_on_failure:
-        description: 'Keep the runner alive for debugging if the build fails'
-        type: boolean
-        required: false
-        default: false
 
 env:
   OPENWRT_REF: ${{ github.event.inputs.openwrt_ref || 'v25.12.5' }}
   TZ: Asia/Shanghai
+  # Every device this workflow builds.  Adding one here is not enough: its
+  # profile still has to exist in the image Makefile the patches install.
+  DEVICES: cmcc_pz-l8 h3c_magic-nx30 h3c_magic-rc3000-v1 h3c_magic-rc3000-v2 h3c_magic-rc3000-v3
 
 # One build per branch. A newer push cancels the older run rather than racing
 # it to the Releases page - both would publish with make_latest, and the loser
@@ -80,8 +88,40 @@ jobs:
         # No chmod here on purpose: git records setup.sh as 100755 and
         # actions/checkout preserves it, so if this ever fails with Permission
         # denied the repository has lost the bit and that is worth seeing.
+        #
+        # Both patches apply either way; CONFIG only picks the seed, and the
+        # seed names a single device, so build the device list here instead.
+        #
+        # "Target Profile" is a kconfig choice - a plain .config can only name
+        # one device, and appending more lines just makes the last one win.
+        # Multi-device builds therefore switch to TARGET_MULTI_PROFILE and set
+        # the per-device symbols from the "Target Devices" menu instead, which
+        # carry a second DEVICE_ in their name (TARGET_DEVICE_<conf>_<profile>).
+        # TARGET_PER_DEVICE_ROOTFS then gives each image only its own board
+        # data, instead of every selected profile's ipq-wifi package.
+        #
+        # Note what is *not* deleted: CONFIG_PACKAGE_ipq-wifi-cmcc_pz-l8.  The
+        # PZ-L8 profile upstream has no DEVICE_PACKAGES, so that seed line is
+        # the only thing installing its BDF.  The H3C boards each name their
+        # own ipq-wifi package in DEVICE_PACKAGES, so they need no global pick.
         run: |
+          set -euo pipefail
           pzl8-nss/scripts/setup.sh "$GITHUB_WORKSPACE/openwrt"
+          cd openwrt
+          sed -i '/^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_/d' .config
+          {
+            echo "CONFIG_TARGET_MULTI_PROFILE=y"
+            echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
+            for dev in $DEVICES; do
+              echo "CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_${dev}=y"
+            done
+          } >> .config
+          make defconfig
+          grep -E '^CONFIG_TARGET_(MULTI_PROFILE|PER_DEVICE_ROOTFS)=' .config
+          for dev in $DEVICES; do
+            grep -q "^CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_${dev}=y" .config \
+              || { echo "MISSING device: ${dev}"; grep -E '^CONFIG_TARGET_' .config; exit 1; }
+          done
 
       # SONiC fullcone NAT from openwrt-sonic-fullcone: its kernel, libnftnl,
       # nftables and fw4 patches and the LuCI options, put in place by that
@@ -160,6 +200,25 @@ jobs:
               echo "  MISS $sym"; missing=1
             fi
           done
+          # kmod-qca-ssdk is what drives the QCA8337 switch on the PZ-L8 and on
+          # three of the four H3C boards, so a build without it is silently
+          # LAN-less.  The DSA drivers are kernel symbols: they live in the
+          # subtarget's config-default and never reach the top-level .config.
+          for sym in CONFIG_NET_DSA_QCA8K CONFIG_NET_DSA_RTL8365MB; do
+            if grep -q "^${sym}=y" target/linux/qualcommax/ipq50xx/config-default; then
+              echo "  ok   $sym (config-default)"
+            else
+              echo "  MISS $sym in config-default"; missing=1
+            fi
+          done
+          # One BDF per H3C board, pulled in through DEVICE_PACKAGES.
+          for dev in h3c_magic-nx30 h3c_magic-rc3000-v1 h3c_magic-rc3000-v2 h3c_magic-rc3000-v3; do
+            if grep -q "ipq-wifi-${dev}" target/linux/qualcommax/image/ipq50xx.mk; then
+              echo "  ok   ipq-wifi-${dev}"
+            else
+              echo "  MISS ipq-wifi-${dev} in ipq50xx.mk"; missing=1
+            fi
+          done
           [ "$missing" = 0 ] || { echo "config seed did not survive defconfig"; exit 1; }
 
       - name: Download sources
@@ -170,7 +229,6 @@ jobs:
           find dl -size -1024c -type f -print -delete || true
 
       - name: Build
-        id: build
         run: |
           cd openwrt
           make -j$(nproc) || {
@@ -188,6 +246,7 @@ jobs:
             echo "project_commit=$(git -C "$GITHUB_WORKSPACE/pzl8-nss" rev-parse --short HEAD)"
             echo "argon_commit=${ARGON_COMMIT:-none}"
             echo "fullcone_commit=${FULLCONE_COMMIT:-none}"
+            echo "devices=$DEVICES"
             echo "date=$(date -u '+%Y-%m-%d %H:%M UTC')"
           } | tee "$GITHUB_WORKSPACE/build-info.txt"
           # Seconds, because this is the tag: at minute resolution two runs
@@ -197,17 +256,20 @@ jobs:
 
       - name: List what was produced
         if: success()
-        run: ls -lh "$FIRMWARE" && cat openwrt/bin/targets/qualcommax/ipq50xx/*.manifest | head -40
+        run: ls -lh "$FIRMWARE" && cat "$FIRMWARE"/*.manifest | head -40
 
       # The bootloader's web recovery page does not take a .ubi.  It runs
       # `imgaddr=$fileaddr && source $imgaddr:script` on the upload, so the
       # payload has to be a FIT carrying its own flashing script; a raw ubinized
       # image reports success and writes nothing.  See docs/RECOVERY.md.
+      #
+      # PZ-L8 only: the MIBIB layout and the 192.168.10.10 page belong to that
+      # board, and the H3C boards go through the FlyFish-go U-Boot instead.
       - name: Build the U-Boot recovery image
         if: success()
         run: |
           set -eu
-          UBI=$(ls "$FIRMWARE"/*-squashfs-factory.ubi)
+          UBI=$(ls "$FIRMWARE"/*cmcc_pz-l8-squashfs-factory.ubi)
           BASE=$(basename "$UBI" -squashfs-factory.ubi)
           MIBIB="$GITHUB_WORKSPACE/pzl8-nss/scripts/pz-l8-116m-mibib.bin"
 
@@ -235,36 +297,58 @@ jobs:
               echo "::error::$(basename "$1") is $SIZE bytes; U-Boot refuses over 0x2000000"
               exit 1
             fi
-            ( cd "$FIRMWARE" && sha256sum -b "$(basename "$1")" >> sha256sums )
           }
 
           build_fit "$FIRMWARE/$BASE-uboot-recovery.fit"
           build_fit "$FIRMWARE/$BASE-uboot-recovery-116m.fit" "$MIBIB"
           ls -lh "$FIRMWARE"/*-uboot-recovery*.fit
 
+      # OpenWrt writes sha256sums over everything in the output directory,
+      # including images this release does not ship (the H3C initramfs among
+      # them) and build metadata nobody downloads.  Rewrite it over the exact
+      # published set, so `sha256sum -c` works against the release page instead
+      # of failing on files that were never attached.
+      - name: Rewrite the checksum file
+        if: success()
+        run: |
+          set -eu
+          cd "$FIRMWARE"
+          shopt -s nullglob
+          files=( *-squashfs-sysupgrade.bin *-squashfs-factory.ubi \
+                  *-uboot-recovery*.fit )
+          files+=( *cmcc_pz-l8-initramfs-uImage.itb )
+          files+=( *.manifest )
+          sha256sum -b "${files[@]}" > sha256sums
+          cat sha256sums
+
       - name: Write the release notes
         if: success()
         run: |
           cd "$GITHUB_WORKSPACE"
-          IPQ=openwrt/bin/targets/qualcommax/ipq50xx
           {
-            echo "OpenWrt \`$OPENWRT_REF\` with Qualcomm NSS offload for the CMCC PZ-L8."
+            echo "OpenWrt \`$OPENWRT_REF\` with Qualcomm NSS offload for the CMCC PZ-L8"
+            echo "and the H3C Magic family."
             echo
-            echo "| file | use |"
-            echo "|---|---|"
-            echo "| \`*-squashfs-sysupgrade.bin\` | upgrading a router that already runs OpenWrt - \`sysupgrade -n\` |"
-            echo "| \`*-uboot-recovery.fit\` | **the U-Boot web recovery at 192.168.10.10** - the only file that page accepts |"
-            echo "| \`*-uboot-recovery-116m.fit\` | same page, but **also writes the 110M partition table** to convert a genuine A/B factory board (see [docs/RECOVERY.md](docs/RECOVERY.md); can brick on power loss mid-write) |"
-            echo "| \`*-squashfs-factory.ubi\` | a forced \`sysupgrade -n -F\` from a vendor image, which writes it with \`ubiformat\` |"
-            echo "| \`*-initramfs-uImage.itb\` | boots from RAM without touching flash, for recovery |"
+            echo "| file | device | use |"
+            echo "|---|---|---|"
+            echo "| \`*cmcc_pz-l8-squashfs-sysupgrade.bin\` | PZ-L8 | upgrading a router that already runs OpenWrt - \`sysupgrade -n\` |"
+            echo "| \`*cmcc_pz-l8-uboot-recovery.fit\` | PZ-L8 | **the U-Boot web recovery at 192.168.10.10** - the only file that page accepts |"
+            echo "| \`*cmcc_pz-l8-uboot-recovery-116m.fit\` | PZ-L8 | same page, but **also writes the 110M partition table** to convert a genuine A/B factory board (see [docs/RECOVERY.md](docs/RECOVERY.md); can brick on power loss mid-write) |"
+            echo "| \`*cmcc_pz-l8-squashfs-factory.ubi\` | PZ-L8 | a forced \`sysupgrade -n -F\` from a vendor image, which writes it with \`ubiformat\` |"
+            echo "| \`*cmcc_pz-l8-initramfs-uImage.itb\` | PZ-L8 | boots from RAM without touching flash, for recovery |"
+            echo "| \`*h3c_magic-nx30-*\` | H3C Magic NX30 | \`sysupgrade -n\`, or \`-F\` the factory.ubi from stock firmware |"
+            echo "| \`*h3c_magic-rc3000-v1-*\` | H3C Magic RC3000 v1 | same |"
+            echo "| \`*h3c_magic-rc3000-v2-*\` | H3C Magic RC3000 v2 | same |"
+            echo "| \`*h3c_magic-rc3000-v3-*\` | H3C Magic RC3000 v3 | same |"
             echo
-            echo "Default LAN address is **192.168.10.1**."
+            echo "PZ-L8 default LAN address is **192.168.10.1**. The H3C boards are"
+            echo "flashed with the FlyFish-go U-Boot in place; see [docs/H3C.md](docs/H3C.md)."
             echo
             echo "Includes [SONiC fullcone NAT](https://github.com/mufeng05/openwrt-sonic-fullcone),"
             echo "**off by default**: tick Fullcone NAT under Network > Firewall > General"
             echo "Settings, then in the wan zone's settings."
             echo
-            echo "The U-Boot page does **not** take a \`.ubi\`: it runs"
+            echo "The PZ-L8 U-Boot page does **not** take a \`.ubi\`: it runs"
             echo "\`source \$imgaddr:script\` on the upload, so a raw image reports"
             echo "success and writes nothing. Use the \`.fit\`. Both routes, and the"
             echo "flash layout, are in [docs/RECOVERY.md](docs/RECOVERY.md)."
@@ -275,7 +359,7 @@ jobs:
             echo
             echo "sha256:"
             echo '```'
-            grep -E 'sysupgrade\.bin|factory\.ubi|initramfs-uImage\.itb|uboot-recovery.*\.fit' $IPQ/sha256sums || cat $IPQ/sha256sums
+            cat "$FIRMWARE/sha256sums"
             echo '```'
           } > release-notes.md
           cat release-notes.md
@@ -284,11 +368,12 @@ jobs:
         if: success()
         uses: actions/upload-artifact@v4
         with:
-          name: cmcc_pz-l8-nss_${{ env.DATE }}
+          name: nss-images_${{ env.DATE }}
           path: |
-            ${{ env.FIRMWARE }}/*.bin
-            ${{ env.FIRMWARE }}/*.ubi
-            ${{ env.FIRMWARE }}/*.fit
+            ${{ env.FIRMWARE }}/*-squashfs-sysupgrade.bin
+            ${{ env.FIRMWARE }}/*-squashfs-factory.ubi
+            ${{ env.FIRMWARE }}/*-uboot-recovery*.fit
+            ${{ env.FIRMWARE }}/*cmcc_pz-l8-initramfs-uImage.itb
             ${{ env.FIRMWARE }}/*.manifest
             ${{ env.FIRMWARE }}/sha256sums
             build-info.txt
@@ -306,14 +391,14 @@ jobs:
         uses: softprops/action-gh-release@v3.0.3
         with:
           tag_name: build-${{ env.DATE }}
-          name: CMCC PZ-L8 NSS ${{ env.DATE }}
+          name: NSS images ${{ env.DATE }}
           body_path: release-notes.md
           make_latest: true
           files: |
-            ${{ env.FIRMWARE }}/*-sysupgrade.bin
-            ${{ env.FIRMWARE }}/*-factory.ubi
+            ${{ env.FIRMWARE }}/*-squashfs-sysupgrade.bin
+            ${{ env.FIRMWARE }}/*-squashfs-factory.ubi
             ${{ env.FIRMWARE }}/*-uboot-recovery*.fit
-            ${{ env.FIRMWARE }}/*-initramfs-uImage.itb
+            ${{ env.FIRMWARE }}/*cmcc_pz-l8-initramfs-uImage.itb
             ${{ env.FIRMWARE }}/*.manifest
             ${{ env.FIRMWARE }}/sha256sums
           fail_on_unmatched_files: true
