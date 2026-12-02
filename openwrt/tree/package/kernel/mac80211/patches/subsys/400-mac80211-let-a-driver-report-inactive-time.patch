@@ -1,0 +1,64 @@
+mac80211: let a driver report inactive time
+
+sta_set_sinfo() asks the driver for statistics and then overwrites two of the
+fields it just filled: inactive_time is assigned unconditionally from
+ieee80211_sta_last_active(), and NL80211_STA_INFO_INACTIVE_TIME is set in the
+same breath.  Every other field below it - tx_bytes, tx_packets, rx_bytes,
+rx_packets - is filled only when the driver left the bit clear, which is the
+usual mac80211 contract.  inactive_time is the exception.
+
+For a driver whose receive path is off the host, that exception is the whole
+problem.  ieee80211_sta_last_active() is the later of rx_stats.last_rx and
+status_stats.last_ack; both are bumped only by frames and ACKs that reach
+mac80211, and a frame forwarded by an offload never does.  The station then
+looks idle from the moment it associates.
+
+hostapd's ap_max_inactivity is where that surfaces: ap_handle_timer() calls
+hostapd_drv_get_inact_sec(), which is nl80211 GET_STATION, and compares the
+inactive_time it gets back against 300 seconds by default.  A station that is
+streaming still reports "inactive too long" and is deauthenticated, on a timer,
+forever.
+
+Respecting the filled bit lets such a driver answer the question from its own
+counters without inventing a new nl80211 attribute or a new mac80211
+operation.  Nothing changes for a driver that does not fill it: the value and
+the bit are then set here, exactly as before.
+
+sta_set_link_sinfo() is left alone on purpose.  It ignores the bit the same
+way, but it is the per-link path, and an offload that reports the time for the
+station as a whole - from the last PPDU it saw, which carries no link identity
+- has nothing per-link to say.  A driver that does report per link can send
+the bit through its link_sta_statistics() operation and the value is honoured
+once this patch is in.
+
+--- a/net/mac80211/sta_info.c
++++ b/net/mac80211/sta_info.c
+@@ -2985,8 +2985,7 @@
+ 		sinfo->rx_beacon = sdata->deflink.u.mgd.count_beacon_signal;
+ 
+ 	drv_sta_statistics(local, sdata, &sta->sta, sinfo);
+-	sinfo->filled |= BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME) |
+-			 BIT_ULL(NL80211_STA_INFO_STA_FLAGS) |
++	sinfo->filled |= BIT_ULL(NL80211_STA_INFO_STA_FLAGS) |
+ 			 BIT_ULL(NL80211_STA_INFO_BSS_PARAM) |
+ 			 BIT_ULL(NL80211_STA_INFO_CONNECTED_TIME) |
+ 			 BIT_ULL(NL80211_STA_INFO_ASSOC_AT_BOOTTIME) |
+@@ -3000,9 +2999,15 @@
+ 
+ 	sinfo->connected_time = ktime_get_seconds() - sta->last_connected;
+ 	sinfo->assoc_at = sta->assoc_at;
+-	sinfo->inactive_time =
+-		jiffies_delta_to_msecs(jiffies -
+-				       ieee80211_sta_last_active(sta, -1));
++	/* A driver that counts arrivals itself knows better than the host
++	 * path's last_rx, which never sees a frame it did not receive.
++	 */
++	if (!(sinfo->filled & BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME))) {
++		sinfo->inactive_time =
++			jiffies_delta_to_msecs(jiffies -
++					       ieee80211_sta_last_active(sta, -1));
++		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME);
++	}
+ 
+ 	if (!(sinfo->filled & (BIT_ULL(NL80211_STA_INFO_TX_BYTES64) |
+ 			       BIT_ULL(NL80211_STA_INFO_TX_BYTES)))) {

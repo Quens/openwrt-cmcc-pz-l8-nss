@@ -349,7 +349,8 @@ Structurally, what the vendor does and this driver now does too:
 | peer create | from `ath11k_peer_map_event()` | at `AUTH->ASSOC` - see below |
 | vdev state | per interface (`struct arvif_nss`, or the VAP object) | same |
 | cipher | `ath11k_nss_cipher_type()` from the installed key | same, plus WEP, which their switch omits |
-| statistics | NSS's peer reports into the netdev and `sinfo` | same, minus the host-side part |
+| statistics | NSS's peer reports into the netdev and `sinfo` | same, minus the host-side part; the peer report itself is stale here, see below |
+| inactivity | `last_rx` from the peer report's `rx_recvd` | from the monitor status ring - `rx_recvd` is always zero here |
 | receive rate | the monitor status ring's per-PPDU stats | same, with two corrections below |
 | vdev up/down | from `ath11k_control_beaconing()` and the channel switch | same |
 | AP isolation | `NSS_WIFI_VDEV_CFG_AP_BRIDGE_CMD` from a mac80211 op of their own | same command, from a smaller mac80211 change |
@@ -388,6 +389,74 @@ Measured during traffic, sampled every six seconds: 1020.6 Mbit/s HE-MCS 10
 NSS 2 80MHz, then 864.8 at MCS 8, then 960.7 at MCS 9 - against 676 Mbit/s of
 real throughput. After traffic stops it decays to the last PPDU received, which
 is what `iw` shows on any AP.
+
+### The peer counters are not maintained, so inactivity comes from the PPDUs
+
+The vendor's last step in that chain is hostapd's inactivity timer:
+`ath11k_nss_get_peer_stats()` stamps `peer->nss.nss_stats->last_rx = jiffies`
+whenever a report carries a non-zero `rx_recvd`, and
+`ath11k_nss_update_sta_stats()` copies it over
+`stainfo->deflink.rx_stats.last_rx`. That is the field mac80211 derives
+`inactive_time` from, and `inactive_time` is what `ap_max_inactivity` is
+compared against.
+
+**`rx_recvd` is zero on this firmware, always.** Not for lack of traffic: over
+2 h 45 min with one client streaming, NSS moved 1 505 007 frames through its
+Ethernet Rx node - `eth_rx_rx_pkts` in
+`/sys/kernel/debug/qca-nss-drv/stats/eth_rx` - and the same station's peer
+report read 5 packets transmitted, 138 bytes, 0 received. Both directions are
+at their association-time values and stay there, which is the tell: this is not
+a receive-side quirk, the whole per-peer record is frozen while the station is
+demonstrably passing a couple of hundred kilobytes a second.
+
+The reports themselves do arrive and are parsed - the netdev counters are
+rebuilt from them, and those do move - so the message is not being dropped or
+misparsed. What it carries is stale.
+
+**What is live is the monitor status ring.** The same `iw station dump` that
+says `inactive time: 2224810 ms` also carries `rx bitrate: 816.7 MBit/s 80MHz
+HE-MCS 8 HE-NSS 2` and `rx duration: 20859832 us`, and those only exist because
+`ath11k_nss_update_sta_rxrate()` ran - which means the peer id in each received
+PPDU resolves to this station. So the timestamp goes there: one
+`peer->nss.last_rx = jiffies` before the rate parsing, on every PPDU that names
+the peer. A management frame is as good a sign of life as a data frame, and it
+is the same source the receive rate already comes from, so it costs nothing
+that was not already being paid.
+
+**mac80211 will not take that answer as it stands.** `sta_set_sinfo()` calls
+`drv_sta_statistics()` and then overwrites two of the fields the driver just
+filled - `inactive_time` is assigned unconditionally from
+`ieee80211_sta_last_active()`, and `NL80211_STA_INFO_INACTIVE_TIME` is set in
+the same breath. Every field below it (`tx_bytes`, `tx_packets`, `rx_bytes`,
+`rx_packets`) is filled only when the driver left the bit clear, which is the
+normal contract. `400-mac80211-let-a-driver-report-inactive-time` extends that
+contract to this one field, so a driver that counts arrivals itself can answer
+it. Per-link (MLD) statistics take a separate path, `sta_set_link_sinfo()`,
+which still overwrites it - hostapd takes the minimum over links - but these
+radios do not do MLD, so that path is left alone.
+
+**Why it mattered.** hostapd's `ap_handle_timer()` calls
+`hostapd_drv_get_inact_sec()`, which is nl80211 GET_STATION, and compares the
+`inactive_time` it gets back against `ap_max_inactivity` - 300 seconds here,
+because OpenWrt only writes `ap_max_inactivity` into the config when
+`max_inactivity` is non-zero and the shipped `files/etc/config/wireless` does
+not set it. With `ieee80211_sta_last_active()` frozen from the moment of
+association, every station was deauthenticated on a 5 min 35 s cycle -
+06:46:35, 06:52:10, 06:57:45, 07:03:22, 07:08:58 - and the three lost pings
+that followed each one were the reassociation, not the WAN.
+`option max_inactivity '86400'` silences it; this removes the need for the
+workaround instead of hiding it.
+
+To check: `iw dev phy1-ap0 station dump` should show `inactive time` well under
+a minute while a client is passing traffic, and `logread | grep -i inactivity`
+should stay quiet past six minutes.
+
+One thing left unexplained, and recorded because it is large: NSS sends about
+1550 control messages per second to the host in this configuration
+(`n2h_n2h_control_pkts`, 16.6 million over the same 2 h 45 min, 4.3 GB of
+payload, ~260 bytes each), at a rate that does not change with traffic. Nothing
+here depends on identifying them, and peer statistics are far too few to
+account for them, but 4.3 GB of control traffic is not obviously free either.
 
 ### AP isolation, and why it needed a mac80211 patch
 

@@ -2200,7 +2200,7 @@ Diagnostic aid for bring-up, not for shipping as-is.
 +EXPORT_SYMBOL(ath11k_nss_dp_htt_refill_setup);
 --- /dev/null
 +++ b/drivers/net/wireless/ath/ath11k/nss.h
-@@ -0,0 +1,259 @@
+@@ -0,0 +1,276 @@
 +/* SPDX-License-Identifier: BSD-3-Clause-Clear */
 +/*
 + * The NSS wifili offload, inside the driver.
@@ -2299,6 +2299,23 @@ Diagnostic aid for bring-up, not for shipping as-is.
 +	 * would have derived it from never reach it.
 +	 */
 +	struct rate_info rxrate;
++
++	/*
++	 * When this peer was last heard from, in jiffies.
++	 *
++	 * Two things need it and neither can get it anywhere else.  hostapd's
++	 * ap_max_inactivity compares the station's inactive time - which
++	 * mac80211 derives from sta->deflink.rx_stats.last_rx - against 300
++	 * seconds, and that field is only stamped when a frame reaches
++	 * mac80211.  An offloaded frame never does, so the timer ran out every
++	 * five and a half minutes and the station was deauthenticated.  The
++	 * same number is what `iw station dump` prints as inactive time.
++	 *
++	 * Written from the monitor status ring, under ab->base_lock, on every
++	 * PPDU that names this peer - a management frame is as good a sign of
++	 * life as a data frame.  Never cleared while the peer exists.
++	 */
++	unsigned long last_rx;
 +};
 +
 +/*
@@ -2462,7 +2479,7 @@ Diagnostic aid for bring-up, not for shipping as-is.
 +#endif /* ATH11K_NSS_H */
 --- /dev/null
 +++ b/drivers/net/wireless/ath/ath11k/nss.c
-@@ -0,0 +1,2286 @@
+@@ -0,0 +1,2313 @@
 +// SPDX-License-Identifier: BSD-3-Clause-Clear
 +/*
 + * NSS wifili offload for ath11k.  See nss.h for why this is here.
@@ -2480,6 +2497,7 @@ Diagnostic aid for bring-up, not for shipping as-is.
 +#include <linux/types.h>
 +#include <linux/delay.h>
 +#include <linux/dma-mapping.h>
++#include <linux/jiffies.h>
 +#include <linux/netdevice.h>
 +#include <linux/etherdevice.h>
 +
@@ -2876,6 +2894,7 @@ Diagnostic aid for bring-up, not for shipping as-is.
 +	struct ath11k_base *ab = ar->ab;
 +	struct rate_info rxrate = {};
 +	struct ath11k_peer *peer;
++	unsigned long last_rx;
 +
 +	if (!ab->nss.enabled)
 +		return;
@@ -2895,8 +2914,24 @@ Diagnostic aid for bring-up, not for shipping as-is.
 +	sinfo->tx_failed  = peer->nss.tx_failed ? : peer->nss.tx_failed_alt;
 +	sinfo->tx_retries = peer->nss.tx_retries ? : peer->nss.tx_retries_alt;
 +	rxrate = peer->nss.rxrate;
++	last_rx = peer->nss.last_rx;
 +
 +	spin_unlock_bh(&ab->base_lock);
++
++	/*
++	 * Hand the inactivity time back, so that mac80211 does not have to
++	 * guess it from a counter only the host path ever bumps.
++	 *
++	 * mac80211 overwrites sinfo->inactive_time after this callback unless
++	 * the bit is already set; the subsystem patch this tree also carries
++	 * (400-mac80211-let-a-driver-report-inactive-time) is what makes the
++	 * bit stick.  Without it hostapd still sees the stale value and still
++	 * deauthenticates at ap_max_inactivity, so the two go together.
++	 */
++	if (last_rx) {
++		sinfo->inactive_time = jiffies_to_msecs(jiffies - last_rx);
++		sinfo->filled |= BIT_ULL(NL80211_STA_INFO_INACTIVE_TIME);
++	}
 +
 +	sinfo->filled |= BIT_ULL(NL80211_STA_INFO_TX_PACKETS) |
 +			 BIT_ULL(NL80211_STA_INFO_TX_BYTES64) |
@@ -2958,6 +2993,15 @@ Diagnostic aid for bring-up, not for shipping as-is.
 +
 +	if (!ab->nss.enabled || !peer->nss.created)
 +		return;
++
++	/*
++	 * Anything this peer transmitted is proof it is still there, so the
++	 * stamp goes in before the rate parsing - which rejects anything it
++	 * cannot describe, and a management or null frame is a heartbeat even
++	 * though it has no rate worth reporting.  The caller already holds
++	 * ab->base_lock.
++	 */
++	peer->nss.last_rx = jiffies;
 +
 +	/*
 +	 * The vendor skips anything that is not a data frame.  This firmware
