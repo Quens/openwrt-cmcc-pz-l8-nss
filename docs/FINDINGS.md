@@ -127,6 +127,49 @@ kernel log then matches nwrt's line for line:
 qca-nss 7a00000.nss: Additional pbufs of size 802816 got added to NSS
 ```
 
+### 4.1 A port candidate not taken yet
+
+`Quens/IPQ50XX-OpenWrt-NSS` dc10cdb — itself ported unchanged from
+`H3C-Magic-NSS` 42c1184 by Feiyang Yu — makes two separate changes on 256 MB
+IPQ5018 boards:
+
+| knob | from | to | argument |
+|---|---|---|---|
+| `n2h_high_water_core0` | 16336 | 8192 | 16336 is QSDK's `MP_256` value for a 32-bit kernel, where a payload costs 2 KiB; on 64-bit it costs 4 KiB, so the same count is twice the memory. 5 GHz downlink drove the pool past 10k buffers. |
+| `vm.min_free_kbytes` | 16384 | 4096 | with the OpenWrt default the min watermark sits near 20 MB, and hostapd was OOM-killed with 17 MB free. |
+| `vm.watermark_boost_factor` | 15000 | 0 | same; claimed safe because the per-CPU free-list cap exists. |
+
+It does not apply here as a patch. It edits
+`package/kernel/mac80211/files/qca-nss-pbuf.init`, which neither v25.12.5
+upstream nor this tree has (the raw file is a 404, and nothing here references
+that service). The QSDK service is that project's carrier for the pbuf
+tuning; ours is `files/etc/init.d/nss-offload`, with its own variables.
+
+Three things keep it out of the tree for now:
+
+1. **It contradicts a decision already made here.** `nss-offload` sets
+   `PBUF_HIGH_WATER=16336` on purpose, and the comment there records why:
+   lowering the mark to match the 4096 empty pool saved 7 MB of free memory
+   (28.5 MB vs 35.3 MB) but was reverted to match v1.6 and nwrt. The two
+   findings measure different things — steady-state free memory against peak
+   pool growth under load — so they can both be true, but not on one board
+   without re-testing.
+2. **The pool semantics differ.** dc10cdb runs with `n2h_wifi_pool_buf=0`,
+   letting the firmware size the pool. This tree pins
+   `PBUF_EMPTY_POOL=4096`, so copying 8192 in is not the same configuration.
+3. **Its safety argument rests on a kernel feature this baseline lacks.** The
+   commit says the per-CPU page-list cap is upstream now
+   (`set_pcp_high_fraction`). That symbol does not appear in
+   `mm/page_alloc.c` of v6.12, v6.15, v6.16 or v6.18, and a GitHub code search
+   over `torvalds/linux` returns 0 hits. Until that is resolved,
+   `watermark_boost_factor=0` is not obviously safe on 6.12, and
+   `min_free_kbytes=4096` is the only piece with a clear, standalone case.
+
+Their evidence was gathered on H3C Magic boards with a QCN6102 and an MT7612U
+client. This board pairs the same SoC with a QCN6122, so the trigger has to be
+reproduced here before either knob moves: 4-stream 5 GHz downlink, watching
+`MemAvailable`, host pool peak (`n2h_stats`) and hostapd RSS.
+
 ## 5. Memory: why ath11k does not fit
 
 ath11k sizes its DP rings from compile-time constants in `dp.h` that are the
