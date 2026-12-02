@@ -34,7 +34,7 @@ PBUF_EXTRA=800000        # vendor MP_256 value; 256 MB board
 # against a 4096 pool: v1.6 (CMCC 4.4 SDK) and nwrt (5.4).  Two independent
 # builds pay the 7 MB deliberately; being the only one that does not is worth
 # less than the memory saved.
-PBUF_HIGH_WATER=16336
+PBUF_HIGH_WATER=8192
 
 # How many empty skbs the NSS core keeps pooled.  The driver derives this from
 # the compiled memory profile and this build is NSS_MEM_PROFILE_MEDIUM, which
