@@ -228,10 +228,10 @@ CONFIG=h3c_magic DEVICE=h3c_magic-rc3000-v3 RESEED=1 \
 
 | | SSID | 信道 | 带宽 |
 |---|---|---|---|
-| 2.4 GHz | `PZ-L8-2G-XXXX` | 自动（ACS） | 申请 HE40，通常落在 20 MHz |
-| 5 GHz | `PZ-L8-5G-XXXX` | 36 | **HE160（160 MHz）** |
+| 2.4 GHz | `OpenWrt` | 自动（ACS） | 申请 HE40，通常落在 20 MHz |
+| 5 GHz | `OpenWrt-5G` | 36 | **HE80（80 MHz）** |
 
-加密 `psk2+ccmp`，密钥 `pzl8test2026`。`XXXX` 是本机 MAC 的后两字节（大写、无
+加密 `psk2+ccmp`，密钥 `12345678`。`XXXX` 是本机 MAC 的后两字节（大写、无
 分隔），首次启动时由 `/etc/uci-defaults/97-pzl8-wifi-ssid` 补上——和原厂固件同一
 套命名方式，这样两块板子跑同一个镜像不会撞名。改成别的名字随意：那个脚本只动
 它还认得出是出厂默认的名字。
