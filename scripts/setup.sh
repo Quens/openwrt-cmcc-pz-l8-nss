@@ -1,5 +1,5 @@
 #!/bin/bash
-# Turn a clean OpenWrt v25.12.5 checkout into a buildable NSS tree
+# Turn a clean OpenWrt v25.12.6 checkout into a buildable NSS tree
 # (CMCC PZ-L8, or one of the H3C Magic boards).
 #
 # Usage:  scripts/setup.sh /path/to/openwrt
@@ -37,8 +37,8 @@ say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 if [ -d "$OW/.git" ]; then
     have=$(git -C "$OW" describe --tags --exact-match 2>/dev/null || echo "unknown")
     say "OpenWrt base: $have"
-    if [ "$have" != "v25.12.5" ]; then
-        echo "WARNING: this project is developed against v25.12.5."
+    if [ "$have" != "v25.12.6" ]; then
+        echo "WARNING: this project is developed against v25.12.6."
         echo "         The patches are plain diffs and will likely fail elsewhere."
     fi
 fi

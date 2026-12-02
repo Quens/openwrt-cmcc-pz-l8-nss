@@ -140,7 +140,7 @@ IPQ5018 boards:
 | `vm.watermark_boost_factor` | 15000 | 0 | same; claimed safe because the per-CPU free-list cap exists. |
 
 It does not apply here as a patch. It edits
-`package/kernel/mac80211/files/qca-nss-pbuf.init`, which neither v25.12.5
+`package/kernel/mac80211/files/qca-nss-pbuf.init`, which neither v25.12.6
 upstream nor this tree has (the raw file is a 404, and nothing here references
 that service). The QSDK service is that project's carrier for the pbuf
 tuning; ours is `files/etc/init.d/nss-offload`, with its own variables.

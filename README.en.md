@@ -3,7 +3,7 @@
 [中文](README.md) | **English**
 
 Qualcomm NSS hardware offload for the CMCC PZ-L8 (IPQ5018 + QCA8337 + QCN6122)
-on an **unmodified OpenWrt 25.12.5 baseline** (kernel 6.12.94, aarch64). Every
+on an **unmodified OpenWrt 25.12.6 baseline** (kernel 6.12.112, aarch64). Every
 driver comes straight from Qualcomm's own QSDK 14.0 sources rather than a
 vendor SDK fork.
 
@@ -190,7 +190,7 @@ pair that the PZ-L8 does not have — and is patched here.
 ### V2 units: the Fudan flash
 
 One batch of this model (V2) ships the Fudan Micro **FM25LS01** SPI-NAND in
-place of the earlier ESMT F50D1G41LB. Neither mainline nor OpenWrt 25.12.5 knows
+place of the earlier ESMT F50D1G41LB. Neither mainline nor OpenWrt 25.12.6 knows
 that ID — `fmsh.c` carries only FM25S01A (`0xE4`) and FM25S01BI3 (`0xd4`) — so
 the flash is not detected at all on a V2 board.
 
@@ -566,7 +566,7 @@ failed build than a file that is rejected at the one moment it is needed.
 
 CI also clones [luci-theme-argon](https://github.com/jerrykuku/luci-theme-argon)
 into `package/` and builds it in. It is **not** in OpenWrt's luci feed — at the
-v25.12.5 pin that feed carries bootstrap, material, openwrt and openwrt-2020 and
+v25.12.6 pin that feed carries bootstrap, material, openwrt and openwrt-2020 and
 nothing else — so putting `CONFIG_PACKAGE_luci-theme-argon=y` in the seed
 achieves nothing on its own: any tree without the package has defconfig
 **silently drop it**, and the image builds fine without the theme.
@@ -617,7 +617,7 @@ such as ECM that is not rebuilt reads the wrong fields.
 ### Locally
 
 ```sh
-git clone https://github.com/openwrt/openwrt -b v25.12.5
+git clone https://github.com/openwrt/openwrt -b v25.12.6
 git clone https://github.com/mufeng05/openwrt-cmcc-pz-l8-nss pzl8-nss
 pzl8-nss/scripts/setup.sh ./openwrt
 cd openwrt && make -j$(nproc)
