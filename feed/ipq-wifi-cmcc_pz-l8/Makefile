@@ -7,6 +7,11 @@
 # both contain PZ-L8 specific calibration (entry
 # bus=ahb,qmi-chip-id=0,qmi-board-id=255).
 #
+# openwrt/0001 adds DEVICE_PACKAGES := ipq-wifi-cmcc_pz-l8 to that profile, and
+# this package is what it pulls in. It is deliberately not selected in a config
+# seed: one global copy would be installed into the shared rootfs, and any
+# per-device rootfs carrying another board's BDF then fails to overwrite it.
+#
 # They intentionally overwrite the generic board-2.bin installed by
 # ath11k-firmware-ipq5018-qcn6122, which is how OpenWrt's own ipq-wifi-*
 # packages work.

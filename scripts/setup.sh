@@ -115,16 +115,21 @@ else
     cp "$SEED" "$OW/.config"
 
     if [ -n "$DEVICE" ]; then
-        # Swap the device profile and the matching board-data package.  Both
-        # lines are rewritten through a temp file: sed -i is not portable
-        # between the CI container and macOS.
+        # Swap the device profile.  The board data comes with it: every
+        # profile names its own ipq-wifi package in DEVICE_PACKAGES, and the
+        # target metadata turns that into a package select for whichever
+        # device is chosen.  Nothing to rewrite here any more - a second
+        # CONFIG_PACKAGE_ipq-wifi-* line would install a second board-2.bin
+        # and the image build rejects the overwrite.
+        #
+        # Rewritten through a temp file: sed -i is not portable between the
+        # CI container and macOS.
         tmp="$OW/.config.tmp"
         sed -e "s|^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_.*=y\$|CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_${DEVICE}=y|" \
-            -e "s|^CONFIG_PACKAGE_ipq-wifi-h3c_magic-[a-z0-9-]*=y\$|CONFIG_PACKAGE_ipq-wifi-${DEVICE}=y|" \
             "$OW/.config" > "$tmp"
         mv "$tmp" "$OW/.config"
         echo "  device: $DEVICE"
-        grep -E "^CONFIG_(TARGET_qualcommax_ipq50xx_DEVICE|PACKAGE_ipq-wifi)" "$OW/.config" || true
+        grep -E "^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE" "$OW/.config" || true
     fi
 fi
 

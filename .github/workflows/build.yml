@@ -100,10 +100,15 @@ jobs:
         # TARGET_PER_DEVICE_ROOTFS then gives each image only its own board
         # data, instead of every selected profile's ipq-wifi package.
         #
-        # Note what is *not* deleted: CONFIG_PACKAGE_ipq-wifi-cmcc_pz-l8.  The
-        # PZ-L8 profile upstream has no DEVICE_PACKAGES, so that seed line is
-        # the only thing installing its BDF.  The H3C boards each name their
-        # own ipq-wifi package in DEVICE_PACKAGES, so they need no global pick.
+        # No board data is picked globally, and that includes the PZ-L8.  Every
+        # ipq-wifi-* package installs the same two paths, board-2.bin under
+        # IPQ5018/hw1.0 and QCN6122/hw1.0, so a global pick plus a per-device
+        # one is an immediate "trying to overwrite board-2.bin" error at
+        # target/linux/install - 85 minutes in, after everything else built.
+        # Each profile therefore names its own package in DEVICE_PACKAGES; with
+        # per-device rootfs the target metadata turns those into =m (built, not
+        # installed globally), so the per-device rootfs is the only place a BDF
+        # lands.  The check below fails in seconds instead.
         run: |
           set -euo pipefail
           pzl8-nss/scripts/setup.sh "$GITHUB_WORKSPACE/openwrt"
@@ -122,6 +127,13 @@ jobs:
             grep -q "^CONFIG_TARGET_DEVICE_qualcommax_ipq50xx_DEVICE_${dev}=y" .config \
               || { echo "MISSING device: ${dev}"; grep -E '^CONFIG_TARGET_' .config; exit 1; }
           done
+          # A globally installed ipq-wifi package means a board-2.bin in the
+          # shared rootfs, which the per-device rootfs of another board then
+          # tries to overwrite.  Catch it now rather than after the build.
+          if grep -E '^CONFIG_PACKAGE_ipq-wifi-[^=]*=y$' .config; then
+            echo "::error::global ipq-wifi pick found - board data must come from DEVICE_PACKAGES only"
+            exit 1
+          fi
 
       # SONiC fullcone NAT from openwrt-sonic-fullcone: its kernel, libnftnl,
       # nftables and fw4 patches and the LuCI options, put in place by that
@@ -211,8 +223,8 @@ jobs:
               echo "  MISS $sym in config-default"; missing=1
             fi
           done
-          # One BDF per H3C board, pulled in through DEVICE_PACKAGES.
-          for dev in h3c_magic-nx30 h3c_magic-rc3000-v1 h3c_magic-rc3000-v2 h3c_magic-rc3000-v3; do
+          # One BDF per board, all five pulled in through DEVICE_PACKAGES.
+          for dev in cmcc_pz-l8 h3c_magic-nx30 h3c_magic-rc3000-v1 h3c_magic-rc3000-v2 h3c_magic-rc3000-v3; do
             if grep -q "ipq-wifi-${dev}" target/linux/qualcommax/image/ipq50xx.mk; then
               echo "  ok   ipq-wifi-${dev}"
             else

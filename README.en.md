@@ -41,7 +41,11 @@ There were three options for this board and each was missing something:
   `DEVICE_PACKAGES` — the same file uses it twelve times for other devices — so
   neither the ath11k firmware nor this board's board data is in the image and
   the radios never probe. The snapshot branch (r31246) does carry them; this
-  project restores them with `feed/ipq-wifi-cmcc_pz-l8`.
+  project restores them with `feed/ipq-wifi-cmcc_pz-l8` and adds
+  `DEVICE_PACKAGES := ipq-wifi-cmcc_pz-l8` to that profile in `0001`. Board data
+  always travels through `DEVICE_PACKAGES`, never as a global config pick: one
+  global copy collides with the per-device rootfs of the other boards over the
+  same `board-2.bin`.
 
 So this build aims at the intersection: **the official baseline, a current
 64-bit kernel, something you can build yourself, and NSS offload on top.**

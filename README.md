@@ -34,7 +34,9 @@
   `target/linux/qualcommax/image/ipq50xx.mk` 里的 `Device/cmcc_pz-l8` 没有定义
   `DEVICE_PACKAGES`（同一个文件里别的设备定义了 12 处），所以 ath11k 固件和这块
   板子的 board data 都不在镜像里，射频根本不会 probe。快照分支（r31246）是带的，
-  本项目用 `feed/ipq-wifi-cmcc_pz-l8` 把它补回来。
+  本项目用 `feed/ipq-wifi-cmcc_pz-l8` 补回来，并在 `0001` 里给这个 profile 加上
+  `DEVICE_PACKAGES := ipq-wifi-cmcc_pz-l8`——板卡数据一律走 `DEVICE_PACKAGES`，
+  不在种子配置里全局勾选，否则和别的机型的 rootfs 抢同一个 `board-2.bin`。
 
 所以这个构建要的是三者的交集：**官方基线、64 位新内核、能自己编译，再加上 NSS
 硬件卸载**。
