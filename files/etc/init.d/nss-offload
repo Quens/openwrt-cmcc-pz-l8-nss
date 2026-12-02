@@ -7,17 +7,17 @@
 # The load order matters and is the one verified on hardware:
 #   1. qca-nss-drv        - boots the UBI32 core; nss-dp's data plane override
 #                           closes and reopens eth0/eth1 through NSS
-#   2. the N2H buffer tuning, which needs the core already up (the sysctl
-#      handlers send a synchronous message and return -EINVAL on timeout)
+#   2. the N2H buffer tuning, which needs the core already up: the sysctl
+#      handlers send a synchronous message and block until the firmware ACKs
 #   3. the ECM stack - which no longer happens here.  It needs none of the
 #      above beyond the module being loaded, so it is /etc/init.d/nss-ecm at
 #      START=26, where the vendor image has it.
 #
 # Self-disarm: boot() arms /etc/nss-boot-pending before loading and a delayed
-# check clears it once eth0 has carrier again.  A boot that hangs, or that
-# leaves the LAN dead, never clears it - so the next boot sees the flag still
-# armed, writes /etc/nss-disabled and skips the load.  One bad boot disarms
-# the feature without needing a working uplink to notice.  Re-arm with
+# check clears it once the NSS core and eth0 are both up.  A boot that hangs,
+# or that leaves the LAN dead, never clears it - so the next boot sees the flag
+# still armed, writes /etc/nss-disabled and skips the load.  One bad boot
+# disarms the feature without needing a working uplink to notice.  Re-arm with
 #   rm /etc/nss-disabled && reboot
 START=99
 STOP=10
@@ -49,26 +49,65 @@ PBUF_EMPTY_POOL=4096
 
 nss_log() { logger -t nss-offload "[+$(cut -d. -f1 /proc/uptime)s] $@"; }
 
+nss_flush() {
+	# UBIFS rolls its journal back on nearly every unclean boot, so a bare
+	# sync does not keep a flag on disk - docs/RECOVERY.md records edits to
+	# /etc that vanished across reboots, including the WiFi handover's.  This
+	# flag's whole job is to survive a hang, which is exactly the unclean
+	# boot it would be lost in, so force the commit instead of trusting sync.
+	sync
+	mount | grep ' /overlay ' | grep -q ubifs || return 0
+	mount -o remount,ro /overlay 2>/dev/null || return 0
+	mount -o remount,rw /overlay 2>/dev/null \
+		|| mount -o remount,rw /overlay 2>/dev/null \
+		|| nss_log "overlay is still read-only - reboot to recover"
+}
+
+nss_core_answered() {
+	# Ask the only thing that actually knows: the pbuf sysctl's read-back.
+	# nss_n2h_buf_cfg_core0_handler() writes nss_ctx->buf_sz_allocated back
+	# over the requested value whatever the outcome, and that counter only
+	# advances in the ACK callback.  So zero means the message went
+	# unanswered, and anything else is the number of bytes handed over.
+	#
+	# The debugfs tree cannot stand in for this: nss_stats_init() creates it
+	# in module_init, before the core is probed at all.
+	local v
+	v=$(cat /proc/sys/dev/nss/n2hcfg/extra_pbuf_core0 2>/dev/null)
+	case "$v" in
+		''|*[!0-9]*) return 1 ;;
+	esac
+	[ "$v" -gt 0 ]
+}
+
 nss_load() {
 	# qca-nss-drv is loaded by kmodloader from /etc/modules.d/32-qca-nss-drv
 	# so that it is up before ath11k probes - the WiFi handover runs inside
 	# ath11k's QMI worker and cannot wait for START=99.  Only insmod it here
 	# if that did not happen; and do NOT return early when it is already
-	# loaded, or the pbuf tuning and the ECM stack below are skipped.
+	# loaded, or the pbuf tuning below is skipped.
 	if ! lsmod | grep -q '^qca_nss_drv'; then
 		insmod qca-nss-drv || { nss_log "insmod qca-nss-drv failed"; return 1; }
 	fi
 
-	# The core answers messages only once it has finished booting; the pbuf
-	# sysctls below are synchronous and fail with -EINVAL if it has not.
+	# Wait for the core rather than for a directory.  This used to poll
+	# /sys/kernel/debug/qca-nss-drv/stats and then sleep 8 anyway, but that
+	# directory is created by nss_stats_init() during module_init - before
+	# platform_driver_register() is even called - so it is present whether or
+	# not the firmware ever came up, and the poll always succeeded on its
+	# first try.
+	#
+	# The ADD_BUF_POOL exchange below is the real handshake, and writing it
+	# repeatedly is safe: once one has taken, buf_sz_allocated is non-zero and
+	# the next write short-circuits into -EPERM without sending anything.
+	# Each attempt blocks for the driver's own ACK timeout, so five rounds
+	# bound the wait at five timeouts plus the 12 s of sleeping between them.
 	local i=0
-	while [ $i -lt 30 ]; do
-		[ -d /sys/kernel/debug/qca-nss-drv/stats ] && break
-		i=$((i + 1)); sleep 1
+	while [ $i -lt 5 ]; do
+		echo $PBUF_EXTRA > /proc/sys/dev/nss/n2hcfg/extra_pbuf_core0 2>/dev/null
+		nss_core_answered && break
+		i=$((i + 1)); sleep 3
 	done
-	sleep 8
-
-	echo $PBUF_EXTRA > /proc/sys/dev/nss/n2hcfg/extra_pbuf_core0 2>/dev/null
 
 	# Order matters: writing the empty pool size makes the firmware recompute
 	# the water marks and report the pool size back as the high water mark, so
@@ -77,6 +116,14 @@ nss_load() {
 	sleep 1
 	echo $PBUF_HIGH_WATER > /proc/sys/dev/nss/n2hcfg/n2h_high_water_core0 2>/dev/null
 	nss_log "pbuf: extra=$(cat /proc/sys/dev/nss/n2hcfg/extra_pbuf_core0 2>/dev/null) high_water=$(cat /proc/sys/dev/nss/n2hcfg/n2h_high_water_core0 2>/dev/null) empty_pool=$(cat /proc/sys/dev/nss/n2hcfg/n2h_empty_pool_buf_core0 2>/dev/null)"
+
+	# Nothing above means anything if the core never took the pool, so report
+	# it as a failed load: boot() then leaves the flag armed, and the next
+	# boot disarms the offload instead of every boot retrying a dead core.
+	nss_core_answered || {
+		nss_log "the NSS core never acknowledged the pbuf request - the data plane is not offloaded"
+		return 1
+	}
 
 	return 0
 }
@@ -93,22 +140,33 @@ nss_confirm() {
 	# to turn the feature off silently.
 	#
 	# These signals need no cable: this code running at all means the load did
-	# not hang, the debugfs directory means the NSS core answered, and the UP
+	# not hang, the pbuf read-back means the NSS core answered, and the UP
 	# flag is netifd's doing rather than a link partner's.  Carrier is still
 	# logged when present - it is the stronger signal - but its absence is no
 	# longer a verdict.
+	#
+	# The debugfs tree used to stand in for "the core answered".  It cannot:
+	# nss_stats_init() creates it in module_init, a few dozen lines ahead of
+	# platform_driver_register(), so it is there before the core is probed and
+	# stays there when the firmware never comes up.
 	( sleep 25
 	  ok=1; why=""
-	  [ -d /sys/kernel/debug/qca-nss-drv/stats ] || { ok=0; why="the NSS core never answered"; }
-	  [ -e /sys/class/net/eth0 ] || { ok=0; why="eth0 is gone"; }
-	  flags=$(ip link show eth0 2>/dev/null | head -1 | sed -n 's/.*<\([^>]*\)>.*/\1/p')
-	  case ",$flags," in
-		*,UP,*) : ;;
-		*) ok=0; why="eth0 is not administratively up" ;;
-	  esac
+	  if [ ! -e /sys/class/net/eth0 ]; then
+		ok=0; why="eth0 is gone"
+	  else
+		flags=$(ip link show eth0 2>/dev/null | head -1 | sed -n 's/.*<\([^>]*\)>.*/\1/p')
+		case ",$flags," in
+			*,UP,*) : ;;
+			*) ok=0; why="eth0 is not administratively up" ;;
+		esac
+	  fi
+
+	  # Last, and deliberately allowed to overwrite the two above: with no
+	  # answer from the core, eth0's state is a symptom rather than a reason.
+	  nss_core_answered || { ok=0; why="the NSS core never acknowledged the pbuf request"; }
 
 	  if [ "$ok" = 1 ]; then
-		rm -f "$FLAG"; sync
+		rm -f "$FLAG"; nss_flush
 		if [ "$(cat /sys/class/net/eth0/carrier 2>/dev/null)" = "1" ]; then
 			nss_log "confirmed: NSS core up, eth0 up with carrier - offload kept"
 		else
@@ -126,12 +184,12 @@ boot() {
 	fi
 
 	if [ -f "$FLAG" ]; then
-		touch "$DISABLED"; rm -f "$FLAG"; sync
+		touch "$DISABLED"; rm -f "$FLAG"; nss_flush
 		nss_log "the previous boot loaded NSS and never confirmed it - disabling"
 		return 0
 	fi
 
-	touch "$FLAG"; sync
+	touch "$FLAG"; nss_flush
 	nss_load && nss_confirm
 }
 
@@ -141,5 +199,5 @@ start() {
 }
 
 stop() {
-	rm -f "$FLAG"; sync
+	rm -f "$FLAG"; nss_flush
 }
