@@ -1003,8 +1003,8 @@ that, because a previous version of this section was not:
 
 | | v1.6 | nwrt | this build |
 |---|---|---|---|
-| kernel | 4.4.60, armv7l | 5.4.250, armv7l | 6.12.94, aarch64 |
-| OpenWrt | built 2023-03-04 | 23.05-SNAPSHOT | 25.12.5 |
+| kernel | 4.4.60, armv7l | 5.4.250, armv7l | 6.12.112, aarch64 |
+| OpenWrt | built 2023-03-04 | 23.05-SNAPSHOT | 25.12.6 |
 | WiFi driver | closed qca-wifi, hostapd at S15 | closed qca-wifi, S22 | ath11k, offload inside the QMI worker |
 | **NSS firmware** | **11.4-3-R**, md5 9ded57e7 | **12.5-210**, md5 b3d25c97 | 12.5-210, byte-identical to nwrt's |
 

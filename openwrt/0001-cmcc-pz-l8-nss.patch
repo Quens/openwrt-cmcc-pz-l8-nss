@@ -1,5 +1,5 @@
 diff --git a/package/base-files/files/bin/config_generate b/package/base-files/files/bin/config_generate
-index 18fae054d4..2f23b696b0 100755
+index 18fae05..2f23b69 100755
 --- a/package/base-files/files/bin/config_generate
 +++ b/package/base-files/files/bin/config_generate
 @@ -163,7 +163,7 @@ generate_network() {
@@ -11,8 +11,21 @@ index 18fae054d4..2f23b696b0 100755
  				*) ipad=${ipaddr:-"192.168.$((addr_offset++)).1"} ;;
  			esac
  
+diff --git a/package/kernel/linux/modules/netfilter.mk b/package/kernel/linux/modules/netfilter.mk
+index 843ef54..b578fd6 100644
+--- a/package/kernel/linux/modules/netfilter.mk
++++ b/package/kernel/linux/modules/netfilter.mk
+@@ -330,7 +330,7 @@ define KernelPackage/ipt-ipopt
+   KCONFIG:=$(KCONFIG_IPT_IPOPT)
+   FILES:=$(foreach mod,$(IPT_IPOPT-m),$(LINUX_DIR)/net/$(mod).ko)
+   AUTOLOAD:=$(call AutoProbe,$(notdir $(IPT_IPOPT-m)))
+-  $(call AddDepends/ipt)
++  $(call AddDepends/ipt,+kmod-nf-conntrack)
+ endef
+ 
+ define KernelPackage/ipt-ipopt/description
 diff --git a/package/kernel/mac80211/Makefile b/package/kernel/mac80211/Makefile
-index aec88b692b..5296d88b63 100644
+index c476468..91ff821 100644
 --- a/package/kernel/mac80211/Makefile
 +++ b/package/kernel/mac80211/Makefile
 @@ -282,9 +282,15 @@ ifeq ($(BUILD_VARIANT),smallbuffers)
@@ -33,7 +46,7 @@ index aec88b692b..5296d88b63 100644
  	MODPROBE=true \
  	KLIB=$(TARGET_MODULES_DIR) \
 diff --git a/package/kernel/mac80211/ath.mk b/package/kernel/mac80211/ath.mk
-index 9adb8914cd..3e1f7decf0 100644
+index 9adb891..3e1f7de 100644
 --- a/package/kernel/mac80211/ath.mk
 +++ b/package/kernel/mac80211/ath.mk
 @@ -318,7 +318,7 @@ define KernelPackage/ath11k
@@ -46,7 +59,7 @@ index 9adb8914cd..3e1f7decf0 100644
  endef
  
 diff --git a/package/kernel/qca-ssdk/Makefile b/package/kernel/qca-ssdk/Makefile
-index a5588d5032..d64c8ffdcd 100644
+index a5588d5..d64c8ff 100644
 --- a/package/kernel/qca-ssdk/Makefile
 +++ b/package/kernel/qca-ssdk/Makefile
 @@ -21,7 +21,7 @@ define KernelPackage/qca-ssdk
@@ -124,7 +137,7 @@ index a5588d5032..d64c8ffdcd 100644
  
  ifeq ($(CONFIG_TARGET_SUBTARGET), "ipq807x")
 diff --git a/target/linux/generic/files/drivers/net/phy/swconfig_leds.c b/target/linux/generic/files/drivers/net/phy/swconfig_leds.c
-index 1fcd4432b5..9221f8cfeb 100644
+index 1fcd443..9221f8c 100644
 --- a/target/linux/generic/files/drivers/net/phy/swconfig_leds.c
 +++ b/target/linux/generic/files/drivers/net/phy/swconfig_leds.c
 @@ -478,6 +478,15 @@ swconfig_led_work_func(struct work_struct *work)
@@ -144,7 +157,7 @@ index 1fcd4432b5..9221f8cfeb 100644
  			}
  		}
 diff --git a/target/linux/generic/files/include/linux/switch.h b/target/linux/generic/files/include/linux/switch.h
-index 4e6238470d..e0d7fb636d 100644
+index 4e62384..e0d7fb6 100644
 --- a/target/linux/generic/files/include/linux/switch.h
 +++ b/target/linux/generic/files/include/linux/switch.h
 @@ -45,6 +45,10 @@ enum switch_port_speed {
@@ -184,7 +197,7 @@ index 4e6238470d..e0d7fb636d 100644
  };
  
 diff --git a/target/linux/generic/files/include/uapi/linux/switch.h b/target/linux/generic/files/include/uapi/linux/switch.h
-index ea449653fa..3ab2c52fb2 100644
+index ea44965..3ab2c52 100644
 --- a/target/linux/generic/files/include/uapi/linux/switch.h
 +++ b/target/linux/generic/files/include/uapi/linux/switch.h
 @@ -89,6 +89,8 @@ enum switch_val_type {
@@ -197,7 +210,7 @@ index ea449653fa..3ab2c52fb2 100644
  
  /* port nested attributes */
 diff --git a/target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-pz-l8.dts b/target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-pz-l8.dts
-index a90c6ca8b0..0bf012478b 100644
+index a90c6ca..0bf0124 100644
 --- a/target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-pz-l8.dts
 +++ b/target/linux/qualcommax/files/arch/arm64/boot/dts/qcom/ipq5018-pz-l8.dts
 @@ -5,6 +5,7 @@
@@ -429,8 +442,20 @@ index a90c6ca8b0..0bf012478b 100644
 -	status = "disabled";
 +	status = "okay";
  };
+diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
+index 60348cc..4bbc054 100644
+--- a/target/linux/qualcommax/image/ipq50xx.mk
++++ b/target/linux/qualcommax/image/ipq50xx.mk
+@@ -45,6 +45,7 @@ define Device/cmcc_pz-l8
+ 	PAGESIZE := 2048
+ 	IMAGE_SIZE := 59392k
+ 	NAND_SIZE := 128m
++	DEVICE_PACKAGES := ipq-wifi-cmcc_pz-l8
+ endef
+ TARGET_DEVICES += cmcc_pz-l8
+ 
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
-index 874e96d489..7b8fd6c6a4 100644
+index 874e96d..7b8fd6c 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
 +++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/01_leds
 @@ -9,7 +9,13 @@ board_config_update
@@ -449,14 +474,18 @@ index 874e96d489..7b8fd6c6a4 100644
  iodata,wn-dax3000gr)
  	ucidef_set_led_netdev "wan" "WAN" "green:wan" "wan" "tx rx link_10 link_100 link_1000"
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
-index 09a68d7c1e..76dfdd56ef 100644
+index 16aa187..d943656 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
 +++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
-@@ -16,7 +16,16 @@ ipq50xx_setup_interfaces()
+@@ -16,8 +16,19 @@ ipq50xx_setup_interfaces()
  	glinet,gl-b3000)
  		ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
  		;;
+-	cmcc,mr3000d-ci|\
 -	cmcc,pz-l8|\
++	cmcc,mr3000d-ci)
++		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
++		;;
 +	cmcc,pz-l8)
 +		# External QCA8337 driven by qca-ssdk/swconfig (device_id 1).
 +		# Two *untagged* CPU links, one per GMAC, so that the NSS
@@ -471,13 +500,13 @@ index 09a68d7c1e..76dfdd56ef 100644
  	linksys,mx5500|\
  	linksys,spnmx56|\
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
-index d4a913b9cc..f05084335d 100644
+index 92fd10a..43a3d28 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
 +++ b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
-@@ -9,6 +9,12 @@ board=$(board_name)
- case "$FIRMWARE" in
- "ath11k/IPQ5018/hw1.0/cal-ahb-c000000.wifi.bin")
- 	case "$board" in
+@@ -16,6 +16,12 @@ case "$FIRMWARE" in
+ 		ath11k_set_macflag
+ 		ath11k_remove_regdomain
+ 		;;
 +	cmcc,pz-l8)
 +		caldata_extract "0:art" 0x1000 0x20000
 +		ath11k_patch_mac $(mtd_get_mac_binary 0:art 0xc) 0
@@ -487,10 +516,10 @@ index d4a913b9cc..f05084335d 100644
  	elecom,wrc-x3000gs2|\
  	iodata,wn-dax3000gr|\
  	zyxel,scr50axe)
-@@ -54,6 +60,12 @@ case "$FIRMWARE" in
- 	;;
- "ath11k/QCN6122/hw1.0/cal-ahb-b00a040.wifi.bin")
- 	case "$board" in
+@@ -68,6 +74,12 @@ case "$FIRMWARE" in
+ 		ath11k_remove_regdomain
+ 		ath11k_set_macflag
+ 		;;
 +	cmcc,pz-l8)
 +		caldata_extract "0:art" 0x26800 0x20000
 +		ath11k_patch_mac $(mtd_get_mac_binary 0:art 0x12) 0
@@ -501,10 +530,10 @@ index d4a913b9cc..f05084335d 100644
  	iodata,wn-dax3000gr|\
  	zyxel,scr50axe)
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
-index c6e8d0fb0d..7f00567659 100644
+index 7fe9728..3bb9fe0 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
-@@ -188,7 +188,15 @@ platform_do_upgrade() {
+@@ -189,7 +189,15 @@ platform_do_upgrade() {
  		[ -z "$delay" ] || [ "$delay" -eq "0" ] && \
  			fw_setenv bootdelay 3
  
@@ -521,14 +550,3 @@ index c6e8d0fb0d..7f00567659 100644
  
  		remove_oem_ubi_volume bt_fw
  		remove_oem_ubi_volume ubi_rootfs
---- a/package/kernel/linux/modules/netfilter.mk
-+++ b/package/kernel/linux/modules/netfilter.mk
-@@ -330,7 +330,7 @@
-   KCONFIG:=$(KCONFIG_IPT_IPOPT)
-   FILES:=$(foreach mod,$(IPT_IPOPT-m),$(LINUX_DIR)/net/$(mod).ko)
-   AUTOLOAD:=$(call AutoProbe,$(notdir $(IPT_IPOPT-m)))
--  $(call AddDepends/ipt)
-+  $(call AddDepends/ipt,+kmod-nf-conntrack)
- endef
- 
- define KernelPackage/ipt-ipopt/description

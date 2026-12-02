@@ -1,5 +1,5 @@
 #!/bin/bash
-# Turn a clean OpenWrt v25.12.5 checkout into a buildable NSS tree
+# Turn a clean OpenWrt v25.12.6 checkout into a buildable NSS tree
 # (CMCC PZ-L8, or one of the H3C Magic boards).
 #
 # Usage:  scripts/setup.sh /path/to/openwrt
@@ -37,8 +37,8 @@ say() { printf '\n\033[1m==> %s\033[0m\n' "$*"; }
 if [ -d "$OW/.git" ]; then
     have=$(git -C "$OW" describe --tags --exact-match 2>/dev/null || echo "unknown")
     say "OpenWrt base: $have"
-    if [ "$have" != "v25.12.5" ]; then
-        echo "WARNING: this project is developed against v25.12.5."
+    if [ "$have" != "v25.12.6" ]; then
+        echo "WARNING: this project is developed against v25.12.6."
         echo "         The patches are plain diffs and will likely fail elsewhere."
     fi
 fi
@@ -115,16 +115,21 @@ else
     cp "$SEED" "$OW/.config"
 
     if [ -n "$DEVICE" ]; then
-        # Swap the device profile and the matching board-data package.  Both
-        # lines are rewritten through a temp file: sed -i is not portable
-        # between the CI container and macOS.
+        # Swap the device profile.  The board data comes with it: every
+        # profile names its own ipq-wifi package in DEVICE_PACKAGES, and the
+        # target metadata turns that into a package select for whichever
+        # device is chosen.  Nothing to rewrite here any more - a second
+        # CONFIG_PACKAGE_ipq-wifi-* line would install a second board-2.bin
+        # and the image build rejects the overwrite.
+        #
+        # Rewritten through a temp file: sed -i is not portable between the
+        # CI container and macOS.
         tmp="$OW/.config.tmp"
         sed -e "s|^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_.*=y\$|CONFIG_TARGET_qualcommax_ipq50xx_DEVICE_${DEVICE}=y|" \
-            -e "s|^CONFIG_PACKAGE_ipq-wifi-h3c_magic-[a-z0-9-]*=y\$|CONFIG_PACKAGE_ipq-wifi-${DEVICE}=y|" \
             "$OW/.config" > "$tmp"
         mv "$tmp" "$OW/.config"
         echo "  device: $DEVICE"
-        grep -E "^CONFIG_(TARGET_qualcommax_ipq50xx_DEVICE|PACKAGE_ipq-wifi)" "$OW/.config" || true
+        grep -E "^CONFIG_TARGET_qualcommax_ipq50xx_DEVICE" "$OW/.config" || true
     fi
 fi
 

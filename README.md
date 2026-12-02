@@ -2,7 +2,7 @@
 
 **中文** | [English](README.en.md)
 
-在**未修改的 OpenWrt 25.12.5 基线**（内核 6.12.94，aarch64）上为 CMCC PZ-L8
+在**未修改的 OpenWrt 25.12.6 基线**（内核 6.12.112，aarch64）上为 CMCC PZ-L8
 （IPQ5018 + QCA8337 + QCN6122）启用高通 NSS 硬件卸载。所有驱动直接取自高通官方
 的 QSDK 14.0 源码，而不是某个厂商 SDK 分支。
 
@@ -34,7 +34,9 @@
   `target/linux/qualcommax/image/ipq50xx.mk` 里的 `Device/cmcc_pz-l8` 没有定义
   `DEVICE_PACKAGES`（同一个文件里别的设备定义了 12 处），所以 ath11k 固件和这块
   板子的 board data 都不在镜像里，射频根本不会 probe。快照分支（r31246）是带的，
-  本项目用 `feed/ipq-wifi-cmcc_pz-l8` 把它补回来。
+  本项目用 `feed/ipq-wifi-cmcc_pz-l8` 补回来，并在 `0001` 里给这个 profile 加上
+  `DEVICE_PACKAGES := ipq-wifi-cmcc_pz-l8`——板卡数据一律走 `DEVICE_PACKAGES`，
+  不在种子配置里全局勾选，否则和别的机型的 rootfs 抢同一个 `board-2.bin`。
 
 所以这个构建要的是三者的交集：**官方基线、64 位新内核、能自己编译，再加上 NSS
 硬件卸载**。
@@ -156,7 +158,7 @@ PZ-L8 没有），这里已打补丁。
 ### V2 批次：复旦闪存
 
 这个型号有一批（V2）用的是复旦微 **FM25LS01** SPI-NAND，替代早期的 ESMT
-F50D1G41LB。主线内核和 OpenWrt 25.12.5 都不认这颗的 ID——`fmsh.c` 里只有
+F50D1G41LB。主线内核和 OpenWrt 25.12.6 都不认这颗的 ID——`fmsh.c` 里只有
 FM25S01A（`0xE4`）和 FM25S01BI3（`0xd4`），所以 V2 板子上闪存根本认不出来。
 
 本构建带了这一条：
@@ -475,7 +477,7 @@ U-Boot 恢复 FIT 由 CI 用同一次构建出的 factory 镜像现做，并且*
 的 32 MiB 上限就让构建失败**——与其发布一个到用的时候才被拒的文件，不如当场报错。
 
 CI 还会 clone [luci-theme-argon](https://github.com/jerrykuku/luci-theme-argon)
-到 `package/` 并编进镜像。它**不在** OpenWrt 的 luci 源里——v25.12.5 锁定的那个
+到 `package/` 并编进镜像。它**不在** OpenWrt 的 luci 源里——v25.12.6 锁定的那个
 revision 只有 bootstrap / material / openwrt / openwrt-2020——所以在种子配置里写
 `CONFIG_PACKAGE_luci-theme-argon=y` 没有用：任何没有这个包的树上，defconfig 都会
 **静默丢掉**它，镜像照样编出来，只是没有主题。
@@ -520,7 +522,7 @@ curl -sSL https://raw.githubusercontent.com/mufeng05/openwrt-sonic-fullcone/mast
 ### 本地
 
 ```sh
-git clone https://github.com/openwrt/openwrt -b v25.12.5
+git clone https://github.com/openwrt/openwrt -b v25.12.6
 git clone https://github.com/mufeng05/openwrt-cmcc-pz-l8-nss pzl8-nss
 pzl8-nss/scripts/setup.sh ./openwrt
 cd openwrt && make -j$(nproc)

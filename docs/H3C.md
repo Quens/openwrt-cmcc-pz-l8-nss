@@ -70,7 +70,7 @@ BOM：A = IPQ5018 + 独立 DDR + QCA8337-AL3C + Winbond NAND；B = **IPQ5000** +
 QSDK 是 5.4 + 自家 switch 栈，mainline 是 6.12 + 25.12 的节点模型，所以 DTS 不能
 照抄。逐条对照：
 
-| QSDK / 上游写法 | 本树（v25.12.5 / 6.12） | 原因 |
+| QSDK / 上游写法 | 本树（v25.12.6 / 6.12） | 原因 |
 |---|---|---|
 | `mac0` / `mac1` 节点 | `&dp1` / `&dp2` | 25.12 的 `qcom,nss-dp` 节点叫 `dp1`/`dp2` |
 | `ess-switch@0x39c00000` + `ess-switch1@1` 直接写在 `/soc` 下 | 写在 `&ess_instance` 里，`num_devices = <2>` | 25.12 由 `ipq5018-ess.dtsi` 提供 `ess-instance` 容器，ssdk 按它枚举 |

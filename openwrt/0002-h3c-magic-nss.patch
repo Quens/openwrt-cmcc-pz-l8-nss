@@ -1,8 +1,8 @@
 diff --git a/target/linux/qualcommax/image/ipq50xx.mk b/target/linux/qualcommax/image/ipq50xx.mk
-index 7fab522..8deda68 100644
+index 60348cc..5792b44 100644
 --- a/target/linux/qualcommax/image/ipq50xx.mk
 +++ b/target/linux/qualcommax/image/ipq50xx.mk
-@@ -32,6 +32,80 @@ define Device/cmcc_pz-l8
+@@ -48,6 +48,80 @@ define Device/cmcc_pz-l8
  endef
  TARGET_DEVICES += cmcc_pz-l8
  
@@ -84,12 +84,12 @@ index 7fab522..8deda68 100644
  	$(call Device/FitImageLzma)
  	DEVICE_VENDOR := ELECOM
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
-index 76dfdd5..5e9be07 100644
+index d943656..6b216d6 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
 +++ b/target/linux/qualcommax/ipq50xx/base-files/etc/board.d/02_network
-@@ -16,6 +16,26 @@ ipq50xx_setup_interfaces()
- 	glinet,gl-b3000)
- 		ucidef_set_interfaces_lan_wan "lan1 lan2" "wan"
+@@ -19,6 +19,26 @@ ipq50xx_setup_interfaces()
+ 	cmcc,mr3000d-ci)
+ 		ucidef_set_interfaces_lan_wan "lan1 lan2 lan3" "wan"
  		;;
 +	h3c,magic-nx30|\
 +	h3c,magic-rc3000-v1|\
@@ -114,7 +114,7 @@ index 76dfdd5..5e9be07 100644
  	cmcc,pz-l8)
  		# External QCA8337 driven by qca-ssdk/swconfig (device_id 1).
  		# Two *untagged* CPU links, one per GMAC, so that the NSS
-@@ -40,9 +60,42 @@ ipq50xx_setup_interfaces()
+@@ -43,9 +63,42 @@ ipq50xx_setup_interfaces()
  	esac
  }
  
@@ -158,7 +158,7 @@ index 76dfdd5..5e9be07 100644
  
  exit 0
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
-index f050843..65ba921 100644
+index 43a3d28..991d0c8 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
 +++ b/target/linux/qualcommax/ipq50xx/base-files/etc/hotplug.d/firmware/11-ath11k-caldata
 @@ -4,6 +4,29 @@
@@ -191,7 +191,7 @@ index f050843..65ba921 100644
  board=$(board_name)
  
  case "$FIRMWARE" in
-@@ -15,6 +38,12 @@ case "$FIRMWARE" in
+@@ -22,6 +45,12 @@ case "$FIRMWARE" in
  		ath11k_remove_regdomain
  		ath11k_set_macflag
  		;;
@@ -204,7 +204,7 @@ index f050843..65ba921 100644
  	elecom,wrc-x3000gs2|\
  	iodata,wn-dax3000gr|\
  	zyxel,scr50axe)
-@@ -66,6 +95,12 @@ case "$FIRMWARE" in
+@@ -80,6 +109,12 @@ case "$FIRMWARE" in
  		ath11k_remove_regdomain
  		ath11k_set_macflag
  		;;
@@ -218,10 +218,10 @@ index f050843..65ba921 100644
  	iodata,wn-dax3000gr|\
  	zyxel,scr50axe)
 diff --git a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
-index 7f00567..9b4fb53 100644
+index 3bb9fe0..6b21c9a 100644
 --- a/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
 +++ b/target/linux/qualcommax/ipq50xx/base-files/lib/upgrade/platform.sh
-@@ -245,6 +245,17 @@ platform_do_upgrade() {
+@@ -247,6 +247,20 @@ platform_do_upgrade() {
  		remove_oem_ubi_volume wifi_fw
  		nand_do_upgrade "$1"
  		;;
@@ -231,8 +231,11 @@ index 7f00567..9b4fb53 100644
 +	h3c,magic-rc3000-v3)
 +		# Single rootfs in the UBI volume the FlyFish-go U-Boot boots
 +		# from; the stock A/B pair is not preserved, so sysupgrade is
-+		# -n only.
++		# -n only.  nand.sh looks for rootfs_data through
++		# CI_DATA_UBIPART, which falls back to CI_UBIPART - state it
++		# anyway so the data volume stays pinned to this UBI.
 +		CI_UBIPART="rootfs"
++		CI_DATA_UBIPART="rootfs"
 +		remove_oem_ubi_volume ubi_rootfs
 +		nand_do_upgrade "$1"
 +		;;
