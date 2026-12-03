@@ -1,0 +1,246 @@
+ath11k: let a station vdev use the NSS data path
+
+The wifili offload was built for an AP, and three of its assumptions do
+not hold for a station vdev - which is what a relay is, on the same radio
+as an AP vdev:
+
+  - ath11k_nss_vdev_create() ends by handing NSS "the vdev's own peer",
+    the one whose address is vif->addr.  Only an AP has one: ath11k
+    creates it in ath11k_mac_op_add_interface(), in the AP case only.  A
+    station's peer is the BSSID and is created later, so the handover
+    there could only warn "no self peer".
+
+  - ath11k_nss_peer_add() is called from sta_state at AUTH->ASSOC, and
+    that branch is limited to AP, mesh point and ad-hoc.  A station never
+    reaches it, so NSS never learned its BSS peer at all.
+
+  - ath11k_nss_dp_rx_eapol() walks ar->arvifs looking for an AP vif, and
+    rebuilds every frame as an uplink (to-DS).  A station's EAPOL is a
+    downlink: its destination is the station's own address, and it has to
+    reach that vif as from-DS or mac80211 hands it to the wrong interface
+    and the supplicant never sees it.
+
+What the failure looks like without this: the station authenticates and
+associates, because management frames travel over WMI untouched, and then
+the four-way times out after three seconds with no WPA line in the log at
+all.  EAPOL is a 0x888e data frame, so it is reaped by NSS, and NSS has
+no peer to map it to.
+
+The station's peer is handed over from ath11k_bss_assoc(), which is the
+last point that is both after the firmware knows the peer and before the
+supplicant starts the four-way.  It is authorised immediately: a station
+has no four-way of its own to wait for - it is the supplicant - and an
+unauthorised peer is one whose frames NSS refuses to forward, including
+the EAPOL that would authorise it.
+
+The vif walk in ath11k_nss_dp_rx_eapol() now matches the destination
+against every vif's address rather than only AP vifs.  That names the
+right interface in both directions, and keeps the AP-only fallback for an
+uplink whose destination is none of them.
+
+Not yet verified on hardware: whether NSS also wants a self peer for a
+station vdev (the AP-only call suggests not, since the frame's source is
+the BSSID, which is the peer this hands over), and whether two vdevs on
+one radio coexist - the note above ath11k_nss_vdev_create() says that
+combination has not been built or tested.
+
+diff --git a/drivers/net/wireless/ath/ath11k/mac.c b/drivers/net/wireless/ath/ath11k/mac.c
+index 0e08c29..d3f5bc0 100644
+--- a/drivers/net/wireless/ath/ath11k/mac.c
++++ b/drivers/net/wireless/ath/ath11k/mac.c
+@@ -3226,6 +3226,15 @@ static void ath11k_bss_assoc(struct ieee80211_hw *hw,
+ 			    arvif->vdev_id, ret);
+ 
+ 	ath11k_mac_11d_scan_stop_all(ar->ab);
++
++	/*
++	 * NSS needs the BSS peer before the first EAPOL frame arrives, and this
++	 * is the last point that is both after the firmware knows the peer and
++	 * before the supplicant starts the four-way.  For an AP vdev there is
++	 * nothing to do: its stations are handed over from sta_state.
++	 */
++	if (arvif->vdev_type == WMI_VDEV_TYPE_STA)
++		ath11k_nss_peer_add_addr(ar, vif, bss_conf->bssid);
+ }
+ 
+ static void ath11k_bss_disassoc(struct ieee80211_hw *hw,
+diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/ath11k/nss.c
+index b8984b1..cbc49ad 100644
+--- a/drivers/net/wireless/ath/ath11k/nss.c
++++ b/drivers/net/wireless/ath/ath11k/nss.c
+@@ -1546,6 +1546,55 @@ void ath11k_nss_peer_add(struct ath11k *ar, struct ieee80211_vif *vif,
+ 		ath11k_nss_peer_create(ab, peer);
+ }
+ 
++/*
++ * The station's BSS peer, by address.
++ *
++ * ath11k_bss_assoc() has the bssid and nothing else it may keep: the station
++ * it looked up under RCU is gone by the time the vdev is up, so the peer has
++ * to be named by address here.
++ *
++ * Timing follows the same rule as ath11k_nss_peer_add(): after the firmware
++ * knows the peer, before the first frame it carries.  For a station that
++ * window is between association completing and the four-way starting.
++ */
++void ath11k_nss_peer_add_addr(struct ath11k *ar, struct ieee80211_vif *vif,
++			      const u8 *addr)
++{
++	struct ath11k_base *ab = ar->ab;
++	struct ath11k_vif *arvif = ath11k_vif_to_arvif(vif);
++	struct ath11k_peer *peer;
++
++	if (!ab->nss.enabled || !arvif->nss.created)
++		return;
++
++	spin_lock_bh(&ab->base_lock);
++	peer = ath11k_peer_find(ab, arvif->vdev_id, addr);
++	spin_unlock_bh(&ab->base_lock);
++
++	if (!peer) {
++		ath11k_warn(ab, "nss: no peer for %pM on vdev %d\n",
++			    addr, arvif->vdev_id);
++		return;
++	}
++
++	if (ath11k_nss_peer_create(ab, peer))
++		return;
++
++	if (peer->nss.authorized)
++		return;
++
++	/*
++	 * A station has no four-way of its own to wait for - it is the
++	 * supplicant - so its BSS peer is authorised the moment it exists.
++	 * Without this NSS refuses to forward the EAPOL frames of the very
++	 * four-way that would authorise it, and the handshake times out with
++	 * nothing in the supplicant's log to say why.
++	 */
++	if (arvif->vdev_type == WMI_VDEV_TYPE_STA &&
++	    !ath11k_nss_peer_auth(ab, peer, true))
++		peer->nss.authorized = true;
++}
++
+ void ath11k_nss_peer_remove(struct ath11k *ar, struct ieee80211_vif *vif,
+ 			    struct ieee80211_sta *sta)
+ {
+@@ -1973,8 +2022,15 @@ int ath11k_nss_vdev_create(struct ath11k_vif *arvif,
+ 		    ifnum, vif->vdev_id,
+ 		    arvif->nss.ndev ? arvif->nss.ndev->name : "(none)");
+ 
+-	/* The AP's own BSS peer, which NSS needs before it will forward. */
+-	ath11k_nss_self_peer_create(ab, vif->vdev_id, vif->mac_addr);
++	/*
++	 * The AP's own BSS peer, which NSS needs before it will forward.
++	 * An AP has one - ath11k_mac_op_add_interface() creates it right
++	 * after the vdev.  A station vdev has none here: its peer is the
++	 * BSSID and ath11k only creates it once a BSS is assigned, so it is
++	 * handed over from ath11k_bss_assoc() instead.
++	 */
++	if (vif->nss_opmode == ATH11K_NSS_OPMODE_AP)
++		ath11k_nss_self_peer_create(ab, vif->vdev_id, vif->mac_addr);
+ 	return 0;
+ }
+ 
+diff --git a/drivers/net/wireless/ath/ath11k/nss.h b/drivers/net/wireless/ath/ath11k/nss.h
+index ce05b82..88bf713 100644
+--- a/drivers/net/wireless/ath/ath11k/nss.h
++++ b/drivers/net/wireless/ath/ath11k/nss.h
+@@ -241,6 +241,13 @@ void ath11k_nss_peer_remove(struct ath11k *ar, struct ieee80211_vif *vif,
+ 			    struct ieee80211_sta *sta);
+ void ath11k_nss_peer_authorize(struct ath11k *ar, struct ieee80211_vif *vif,
+ 			       struct ieee80211_sta *sta);
++/*
++ * A vdev's peer named by address, for the paths that have the address but no
++ * station to go with it - a station's BSS peer, from ath11k_bss_assoc().
++ * Also called from the vdev lifecycle with ar->conf_mutex held, and may sleep.
++ */
++void ath11k_nss_peer_add_addr(struct ath11k *ar, struct ieee80211_vif *vif,
++			      const u8 *addr);
+ 
+ /* A key was installed on a peer.  How NSS strips a frame follows from it. */
+ void ath11k_nss_set_peer_sec_type(struct ath11k *ar, struct ath11k_peer *peer,
+diff --git a/drivers/net/wireless/ath/ath11k/nss_export.c b/drivers/net/wireless/ath/ath11k/nss_export.c
+index 9ffc629..8acca65 100644
+--- a/drivers/net/wireless/ath/ath11k/nss_export.c
++++ b/drivers/net/wireless/ath/ath11k/nss_export.c
+@@ -250,25 +250,32 @@ int ath11k_nss_dp_rx_eapol(unsigned int slot, u32 radio_id,
+ 	/*
+ 	 * The BSSID for the reconstructed header decides which interface
+ 	 * mac80211 hands the frame to, so it has to be the one the frame was
+-	 * actually addressed to.  An uplink EAPOL's destination is the AP's
+-	 * own MAC, which says exactly that.
++	 * actually addressed to.
+ 	 *
+-	 * This used to take the first AP vif on the radio, which was right
+-	 * while a radio had one.  With two, ar->arvifs is head-inserted, so
+-	 * the first is the most recently added interface, and every EAPOL on
+-	 * the radio went to that one: the other BSS's clients associated,
+-	 * failed the handshake and retried every three seconds.
++	 * Two directions arrive here and they name different vifs.  An uplink
++	 * EAPOL from a station has the AP's own MAC as its destination; a
++	 * downlink one to a station has that station's MAC.  Matching the
++	 * destination against every vif's address therefore names the right
++	 * interface in both cases - and a repeater, which is a station vif on
++	 * the same radio as an AP vif, is exactly where the old AP-only walk
++	 * handed its downlink EAPOL to the wrong one: the supplicant never
++	 * saw it, the four-way timed out, and hostapd was told about a client
++	 * it had never heard of.
++	 *
++	 * ar->arvifs is head-inserted, so the fallback also has to stay out of
++	 * the way: it is only for an uplink whose destination is none of these
++	 * vifs, and it must not overwrite a match.
+ 	 */
+ 	if (!mutex_trylock(&ar->conf_mutex))
+ 		return -EBUSY;
+ 	list_for_each_entry(iter, &ar->arvifs, list) {
+-		if (!iter->vif || iter->vdev_type != WMI_VDEV_TYPE_AP)
++		if (!iter->vif)
+ 			continue;
+ 		if (ether_addr_equal(iter->vif->addr, da)) {
+ 			arvif = iter;
+ 			break;
+ 		}
+-		if (!arvif)
++		if (!arvif && iter->vdev_type == WMI_VDEV_TYPE_AP)
+ 			arvif = iter;
+ 	}
+ 	mutex_unlock(&ar->conf_mutex);
+@@ -289,13 +296,30 @@ int ath11k_nss_dp_rx_eapol(unsigned int slot, u32 radio_id,
+ 
+ 	hdr = skb_push(skb, sizeof(*hdr));
+ 	memset(hdr, 0, sizeof(*hdr));
+-	/* Uplink from a station to the AP: to-DS, addr1 BSSID, addr2 SA, addr3 DA. */
+-	hdr->frame_control = cpu_to_le16(IEEE80211_FTYPE_DATA |
+-					 IEEE80211_STYPE_DATA |
+-					 IEEE80211_FCTL_TODS);
+-	ether_addr_copy(hdr->addr1, arvif->vif->addr);
+-	ether_addr_copy(hdr->addr2, sa);
+-	ether_addr_copy(hdr->addr3, da);
++	if (arvif->vdev_type == WMI_VDEV_TYPE_STA) {
++		/*
++		 * Downlink from the AP to us: from-DS, addr1 our own MAC,
++		 * addr2 the BSSID we are associated to, addr3 the source.
++		 * mac80211 resolves the vif from addr1/addr2, and both are
++		 * what it expects for a station.
++		 */
++		hdr->frame_control = cpu_to_le16(IEEE80211_FTYPE_DATA |
++						 IEEE80211_STYPE_DATA |
++						 IEEE80211_FCTL_FROMDS);
++		ether_addr_copy(hdr->addr1, arvif->vif->addr);
++		ether_addr_copy(hdr->addr2, arvif->bssid);
++		ether_addr_copy(hdr->addr3, sa);
++	} else {
++		/* Uplink from a station to the AP: to-DS, addr1 BSSID,
++		 * addr2 SA, addr3 DA.
++		 */
++		hdr->frame_control = cpu_to_le16(IEEE80211_FTYPE_DATA |
++						 IEEE80211_STYPE_DATA |
++						 IEEE80211_FCTL_TODS);
++		ether_addr_copy(hdr->addr1, arvif->vif->addr);
++		ether_addr_copy(hdr->addr2, sa);
++		ether_addr_copy(hdr->addr3, da);
++	}
+ 
+ 	rx_status = IEEE80211_SKB_RXCB(skb);
+ 	memset(rx_status, 0, sizeof(*rx_status));
