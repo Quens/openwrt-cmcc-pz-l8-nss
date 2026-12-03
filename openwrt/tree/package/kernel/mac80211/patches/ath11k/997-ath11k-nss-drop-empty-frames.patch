@@ -1,0 +1,115 @@
+ath11k: drop an empty frame quietly instead of warning every 36 seconds
+
+A station vdev hands mac80211 a frame it has no payload for, and mac80211
+re-sends it on a fixed interval: 35.74 seconds after the station
+associates, and every 35.74 seconds after that for as long as it stays
+associated.  It is not a null-data frame in either shape
+ath11k_nss_dp_tx() already knows - those are swallowed before the
+conversion - so it reaches the length check in ath11k_nss_tx() and comes
+back as -EINVAL.
+
+On the box that reads:
+
+  ath11k b00a040.wifi: failed to transmit frame -22
+
+once per poll: 282 times in the first two hours, and 2 in any 80-second
+window, measured.  Nothing is lost - the frame has no payload - and the
+data path is unaffected: on the same build a relay held 200-240 Mbit with
+this message running the whole time.  It is noise, but noise that hides
+the next real -EINVAL.
+
+Three measurements pin it down:
+
+  - the first one lands exactly 35.740 seconds after "phy1-sta0:
+    associated", and each one after that is 35.740 later;
+
+  - bringing the station interface down stops them entirely (0 in 80
+    seconds, against 2 expected), and bringing it back resumes them;
+
+  - no such frame appears on any netdev - an 80-second capture on "any"
+    held 1493 frames, the smallest 48 bytes - so it is produced inside
+    mac80211, not by a userspace sender.
+
+So: check the converted length in ath11k_nss_dp_tx() and discard the
+frame there, printing its frame control once so that the subtype stops
+being a guess.  ath11k_nss_tx() keeps a backstop that frees and reports
+success, so no shape nobody has seen yet can turn into a warn either.
+
+Both places have to free the skb themselves.  ath11k_mac_op_tx() only
+frees when the op reports failure, and a return of 0 claims the frame was
+queued.
+diff --git a/drivers/net/wireless/ath/ath11k/nss.c b/drivers/net/wireless/ath/ath11k/nss.c
+index cbc49ad..c2472a1 100644
+--- a/drivers/net/wireless/ath/ath11k/nss.c
++++ b/drivers/net/wireless/ath/ath11k/nss.c
+@@ -1845,8 +1845,17 @@ int ath11k_nss_tx(struct ath11k_vif *arvif, struct sk_buff *skb)
+ 	if (!arvif->nss.created || !nss->ctx)
+ 		return -ENODEV;
+ 
+-	if (skb->len <= ETH_HLEN)
+-		return -EINVAL;
++	if (skb->len <= ETH_HLEN) {
++		/*
++		 * A frame with no payload cannot be transmitted, and there is
++		 * nothing in it to lose.  ath11k_nss_dp_tx() drops the ones it
++		 * recognises before getting here; this is the backstop for any
++		 * shape it does not, so that one never turns into a warn eight
++		 * times a minute.
++		 */
++		dev_kfree_skb_any(skb);
++		return 0;
++	}
+ 
+ 	/*
+ 	 * NSS writes its own headers in front of a full-size frame, and a
+diff --git a/drivers/net/wireless/ath/ath11k/nss_export.c b/drivers/net/wireless/ath/ath11k/nss_export.c
+index 8acca65..a4605b4 100644
+--- a/drivers/net/wireless/ath/ath11k/nss_export.c
++++ b/drivers/net/wireless/ath/ath11k/nss_export.c
+@@ -1024,6 +1024,8 @@ int ath11k_nss_dp_tx(struct ath11k_vif *arvif, struct sk_buff *skb,
+ 
+ 	if (!eth_encap) {
+ 		struct ieee80211_hdr *hdr = (void *)skb->data;
++		u16 fc = le16_to_cpu(hdr->frame_control);
++		unsigned int hdrlen = ieee80211_hdrlen(hdr->frame_control);
+ 
+ 		/*
+ 		 * mac80211 sends control-port frames as 802.11 data even with
+@@ -1067,9 +1069,7 @@ int ath11k_nss_dp_tx(struct ath11k_vif *arvif, struct sk_buff *skb,
+ 			if (net_ratelimit()) {
+ 				ath11k_warn(ab,
+ 					    "nss: tx convert failed %d fc=%04x len=%u hdrlen=%u\n",
+-					    ret, le16_to_cpu(hdr->frame_control),
+-					    skb->len,
+-					    ieee80211_hdrlen(hdr->frame_control));
++					    ret, fc, skb->len, hdrlen);
+ 				print_hex_dump(KERN_WARNING, "ath11k nss tx: ",
+ 					       DUMP_PREFIX_OFFSET, 16, 1,
+ 					       skb->data,
+@@ -1078,6 +1078,26 @@ int ath11k_nss_dp_tx(struct ath11k_vif *arvif, struct sk_buff *skb,
+ 			}
+ 			return ret;
+ 		}
++
++		/*
++		 * A frame with nothing behind its header.  The check above
++		 * only knows the two null-data subtypes, and mac80211 hands
++		 * over a third shape it does not: a plain data frame whose
++		 * payload is empty, which converting leaves as nothing but
++		 * an ethernet header.
++		 *
++		 * Reporting that fills the log every 35.74 seconds - the
++		 * station poll interval on this hardware - with a frame that
++		 * has no payload to deliver.  Drop it silently, but say once
++		 * what it was, because the exact subtype is worth knowing if
++		 * it ever turns out to matter.
++		 */
++		if (skb->len <= ETH_HLEN) {
++			pr_warn_once("ath11k: nss: dropping an empty frame (fc=%04x hdrlen=%u)\n",
++				     fc, hdrlen);
++			dev_kfree_skb_any(skb);
++			return 0;
++		}
+ 	}
+ 
+ 	return ath11k_nss_tx(arvif, skb);
