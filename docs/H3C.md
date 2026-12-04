@@ -78,7 +78,7 @@ QSDK 是 5.4 + 自家 switch 栈，mainline 是 6.12 + 25.12 的节点模型，�
 | `wifi0/wifi1` + `memory-region` + `board_id` | `qcom,rproc` + `qcom,bdf-addr` + `qcom,ath11k-calibration-variant` | 25.12 的 ath11k 走 QMI 载 BDF，不认 `memory-region`；`qcom,board_id` 是 QSDK 私有补丁（6.12 的 `ath11k/ahb.c` 里没有这个属性），等价作用是**变体名**，BDF 里对应 `variant=H3C-Magic-*` |
 | `boot-args` 传 PD 的复位 GPIO | 删掉 | 25.12 的 q6-mpd 不解析；同一 release 的 `ipq5018-gl-b3000.dts` 里写着 "B3000 currently doesn't support passing bootargs" |
 | `qcom,ath11k-fw-memory-mode = <2>` | `<1>` | 与同 SoC 的 PZ-L8 一致（见 §5 未验证项） |
-| `coherent_pool=512K` | `coherent_pool=2M` | NSS ring 从 coherent pool 出，512K 不够（沿用本树 PZ-L8） |
+| `coherent_pool=512K` | 同（`512K`） | 这个池只服务 `GFP_ATOMIC` 的 `dma_alloc_coherent`。6.12 上 ath11k 的 ring 全是 `GFP_KERNEL`，Q6 段是拷进 rproc carveout 的、没有 bounce buffer（6.18 的 `mdt_load_split_segment_dma()` 那条路 6.12 没有），所以池子一直空着；arm64 建 `kernel` + `dma32` 两个池，2M 会白占 4 MiB。曾误改 2M，已回退。 |
 | 一份 image 带三个 DTB，靠 machid 选 | 一个 revision 一个 image | 刷了第三方 U-Boot 后不需要 machid 兼容层 |
 
 `dp1` 上的 `label = "wan"` 这一版**删掉了**。qca-nss-dp 的 `nss_dp_probe()` 会照

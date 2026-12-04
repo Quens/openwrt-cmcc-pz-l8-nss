@@ -43,7 +43,10 @@
 	};
 
 	chosen {
-		bootargs-append = " root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=2M";
+		/* 512K as in the QSDK board file; see ipq5018-magic-mp02.dtsi
+		 * for why 2M is not needed on 6.12.
+		 */
+		bootargs-append = " root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=512K";
 		stdout-path = "serial0:115200n8";
 	};
 

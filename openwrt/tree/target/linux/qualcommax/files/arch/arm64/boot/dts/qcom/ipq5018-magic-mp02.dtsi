@@ -42,11 +42,17 @@
 	};
 
 	chosen {
-		/* coherent_pool is 2M, as on the PZ-L8 port: the NSS stack
-		 * allocates its rings out of the coherent pool and 512K is not
-		 * enough once qca-nss-drv + both radios are up.
+		/* 512K, the value the QSDK board file for this family uses.
+		 * The pool only serves GFP_ATOMIC dma_alloc_coherent calls, and
+		 * on 6.12 nothing on this board makes one: ath11k allocates its
+		 * rings with GFP_KERNEL, and the Q6 segments are copied into the
+		 * rproc carveout instead of a per-segment bounce buffer (the
+		 * atomic-pool path 6.18's mdt_load_split_segment_dma() takes
+		 * does not exist here). arm64 creates two pools - "kernel" and
+		 * "dma32" - so 2M reserves 4 MiB that never gets touched.
+		 * Raise back to 2M if qcom-q6-mpd ever fails with -12.
 		 */
-		bootargs-append = " root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=2M";
+		bootargs-append = " root=/dev/ubiblock0_1 swiotlb=1 coherent_pool=512K";
 		stdout-path = "serial0:115200n8";
 	};
 
