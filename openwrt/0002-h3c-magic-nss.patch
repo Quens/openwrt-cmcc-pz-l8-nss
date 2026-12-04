@@ -246,11 +246,13 @@ diff --git a/target/linux/qualcommax/ipq50xx/config-default b/target/linux/qualc
 index 33e5611..69e8029 100644
 --- a/target/linux/qualcommax/ipq50xx/config-default
 +++ b/target/linux/qualcommax/ipq50xx/config-default
-@@ -10,6 +10,7 @@ CONFIG_NET_DEVLINK=y
+@@ -10,6 +10,9 @@ CONFIG_NET_DEVLINK=y
  CONFIG_NET_DSA=y
  CONFIG_NET_DSA_QCA8K=y
  CONFIG_NET_DSA_QCA8K_LEDS_SUPPORT=y
-+CONFIG_NET_DSA_RTL8365MB=y
++CONFIG_NET_DSA_REALTEK=y
++CONFIG_NET_DSA_REALTEK_MDIO=y
++CONFIG_NET_DSA_REALTEK_RTL8365MB=y
  CONFIG_NET_DSA_TAG_QCA=y
  CONFIG_PHYLINK=y
  CONFIG_PHY_QCOM_M31_USB=y
