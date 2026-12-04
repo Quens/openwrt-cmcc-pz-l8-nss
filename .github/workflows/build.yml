@@ -294,19 +294,32 @@ jobs:
         if: success()
         run: |
           set -uo pipefail
+          # The kernel is unpacked at build_dir/target-<arch>/linux-<target>/linux-<ver>/,
+          # so the object sits two directory levels below the target dir.  Locate
+          # the directory once, then look for the objects inside it; a plain
+          # target-*/linux-*/<path> glob stops one level too early.
+          kd=$(ls -d "$GITHUB_WORKSPACE"/openwrt/build_dir/target-*/linux-qualcommax_ipq50xx/linux-* 2>/dev/null | head -1)
+          echo "kernel build dir: ${kd:-<not found>}"
+          find_obj() {
+            [ -f "$kd/$1" ] && { echo "$kd/$1"; return 0; }
+            # Layout surprise: fall back to a shallow search and say what won.
+            find "$GITHUB_WORKSPACE/openwrt/build_dir" -maxdepth 10 -type f \
+                 -name "$(basename "$1")" -path "*$(dirname "$1")*" 2>/dev/null | head -1
+          }
           for o in drivers/net/dsa/realtek/rtl8365mb.o drivers/net/dsa/qca/qca8k-8xxx.o; do
-            f=$(ls "$GITHUB_WORKSPACE"/openwrt/build_dir/target-*/linux-*/$o 2>/dev/null | head -1)
+            f=$(find_obj "$o")
             if [ -n "$f" ]; then
               echo "  ok   $o ($(stat -c %s "$f") bytes)"
             else
-              echo "::error::$o was never compiled - config seed symbol did not take effect"
+              echo "::error::$o was never compiled - the config seed symbol did not take effect"
               exit 1
             fi
           done
-          sm=$(ls "$GITHUB_WORKSPACE"/openwrt/build_dir/target-*/linux-qualcommax_ipq50xx/linux-*/System.map 2>/dev/null | head -1)
-          if [ -n "$sm" ]; then
-            echo "  built-in rtl8365mb symbols: $(grep -c rtl8365mb "$sm" || true)"
-            echo "  built-in qca8k symbols   : $(grep -c qca8k "$sm" || true)"
+          if [ -n "$kd" ] && [ -f "$kd/System.map" ]; then
+            echo "  built-in rtl8365mb symbols: $(grep -c rtl8365mb "$kd/System.map" || true)"
+            echo "  built-in qca8k symbols   : $(grep -c qca8k "$kd/System.map" || true)"
+          else
+            echo "  System.map not found under ${kd:-<none>}, symbol counts skipped"
           fi
 
       # The bootloader's web recovery page does not take a .ubi.  It runs

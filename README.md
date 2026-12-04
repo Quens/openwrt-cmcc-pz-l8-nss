@@ -565,6 +565,14 @@ workflow 在 `defconfig` 之后会重新校验这些符号，所以种子要是�
 报 `MISS <symbol>`，而不是四十分钟后死在 modpost——或者发出一个「构建成功、界面
 却是英文」的镜像。
 
+**内核符号不能这么校验。** DSA 驱动（`CONFIG_NET_DSA_*`）写在 subtarget 的
+`config-default` 里，压根不到顶层 `.config`；而且 Kconfig 不认识某个符号时**静默丢弃**，
+`make defconfig` 不报错、构建不报错。RC3000 v3 就因此连着两版没有 `lan1/lan2/lan3`：
+种子里写的是 5.14 的 `CONFIG_NET_DSA_RTL8365MB`，而 5.15 起它叫
+`CONFIG_NET_DSA_REALTEK_RTL8365MB`，CI 的断言又恰好照着同一个旧名字写，于是「校验通过」
+掩盖了「驱动不存在」。现在两条都在：`config-default` 里查 6.12 的名字，构建完再查
+`drivers/net/dsa/realtek/rtl8365mb.o` 是否真的编出来。**字符串不等于产物。**
+
 ---
 
 ## 目录结构
