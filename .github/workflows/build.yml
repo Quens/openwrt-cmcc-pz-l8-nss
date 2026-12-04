@@ -315,6 +315,17 @@ jobs:
               exit 1
             fi
           done
+          # The SGMII patch adds this warning string to the driver.  If it is
+          # absent the kernel patch never applied, and the RC3000 v3 will probe
+          # fail with -EINVAL on its SGMII CPU port ("empty supported_interfaces")
+          # long after the build has gone green.
+          f=$(find_obj drivers/net/dsa/realtek/rtl8365mb.o)
+          if [ -n "$f" ] && grep -aq "unsupported SerDes tuning variant" "$f"; then
+            echo "  ok   rtl8365mb.o carries the SerDes/SGMII support"
+          else
+            echo "::error::rtl8365mb.o has no SerDes support - 943-net-dsa-realtek-rtl8365mb-add-SGMII-support.patch did not apply"
+            exit 1
+          fi
           if [ -n "$kd" ] && [ -f "$kd/System.map" ]; then
             echo "  built-in rtl8365mb symbols: $(grep -c rtl8365mb "$kd/System.map" || true)"
             echo "  built-in qca8k symbols   : $(grep -c qca8k "$kd/System.map" || true)"

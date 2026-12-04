@@ -117,6 +117,44 @@ QSDK 还给出一个这版**没采用**的事实：v3 的 CPU 干线是 2.5G（`
 `rtl8365mb` 在 EXT1 上把 2500base-x 配通 —— 这条路径既没硬件验，也不是本次目标，
 写在这里是为了下次有人抱怨"v3 只有千兆"时知道该往哪查。
 
+### 4.1 v3 的 SGMII 链路：驱动侧是缺的，本仓库补上了
+
+上面第 2 条说 `rtl8365mb` 能起 LAN1..LAN3，实机打脸了。6.12 的 `rtl8365mb`
+确实认得 RTL8367S，但只把 RGMII 一族填进 `supported_interfaces`：
+
+```c
+if (extint->supported_interfaces & RTL8365MB_PHY_INTERFACE_MODE_RGMII)
+	phy_interface_set_rgmii(config->supported_interfaces);
+```
+
+而 RTL8367S 的 extint 表里，端口 6（SerDes，ext id 1）声明的是
+`SGMII | HSGMII`，**没有 RGMII 位** —— 集合为空，于是：
+
+```
+rtl8365mb-mdio 90000.mdio-1:1d: found an RTL8367S switch
+rtl8365mb-mdio 90000.mdio-1:1d: phylink: error: empty supported_interfaces
+rtl8365mb-mdio 90000.mdio-1:1d: error -EINVAL: unable to register switch
+```
+
+芯片是好的（`0x6367` / ver `0x00A0`），dts 写 `phy-mode = "sgmii"` 也是对的，
+缺的是驱动的 SGMII 路径。上游在 6.12 之后才补（Johan Alvarado 的
+"net: dsa: realtek: rtl8365mb: add SGMII support for RTL8367S" 及 HSGMII 后续），
+6.12 的 backport 队列里从来没有。
+
+本仓库以 `target/linux/generic/backport-6.12/943-net-dsa-realtek-rtl8365mb-add-SGMII-support.patch`
+手工搬了过来（上游此时已把驱动拆成 `rtl8365mb_main.c` 并换用新的 phylink PCS API，
+6.12 还是单体文件、`pcs_get_state()` 没有 `neg_mode` 参数，所以是手搬不是原样回灌）。
+它做六件事：加 SDS 间接访问寄存器与 SerDes 寄存器映射；注册 SerDes 的
+`phylink_pcs` 并由 `mac_select_pcs` 交给 phylink；`setup()` 里读芯片 option
+寄存器决定是否启用；把 DW8051 关在复位里（厂商固件只是重复 phylink 的活）；
+按厂商参数调 SerDes 再把 reset 放开、走 BMCR 复位数据通路；最后在
+`pcs_link_up()` 里强制 SGMII 的 link/speed/duplex，并在 `mac_link_up()` 里补
+pause 位。顺带把 port 6 的进/出限速器抬到最大 —— 芯片复位默认值是 ~1 Gbps，
+不抬会把 CPU 干线卡在 1G。
+
+CI 里加了一条断言：`rtl8365mb.o` 里必须出现 `unsupported SerDes tuning variant`
+这个字符串，否则说明补丁没打上（那种情况下构建照样全绿，只有刷机后才发现没 LAN）。
+
 ---
 
 ## 5. 未验证项（请当成待办读）
