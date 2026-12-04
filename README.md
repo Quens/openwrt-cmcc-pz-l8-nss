@@ -573,6 +573,13 @@ workflow 在 `defconfig` 之后会重新校验这些符号，所以种子要是�
 掩盖了「驱动不存在」。现在两条都在：`config-default` 里查 6.12 的名字，构建完再查
 `drivers/net/dsa/realtek/rtl8365mb.o` 是否真的编出来。**字符串不等于产物。**
 
+还有一个连锁反应要知道：**打开一个驱动会连带把它的子选项翻出来**，而内核的
+`syncconfig` 是非交互的，遇到一个没有值的新 prompt 就直接 `Error 1`（40 分钟以后
+才报，而且只报第一个）。`NET_DSA_REALTEK` 会 `select REALTEK_PHY`，于是
+`REALTEK_PHY_HWMON`（OpenWrt backport 出来的符号）变成可见的 `(NEW)`；
+`NET_DSA_REALTEK_MDIO=y` 又让 `NET_DSA_REALTEK_RTL8366RB` 可见。两个都得在
+`config-default` 里显式给值——用 `# ... is not set` 也要写，否则构建必挂。
+
 ---
 
 ## 目录结构
