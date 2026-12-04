@@ -1,0 +1,52 @@
+qca-ssdk: stop logging foreign netdev link flaps as port errors
+
+ssdk_init.c handles NETDEV_CHANGE for every netdev that has a phydev and
+maps it to an SSDK port through qca_ssdk_phydev_to_port().  A phydev the
+SDK does not own maps to port 0, and on this board port 0 is not in the
+port bitmap (MP03.1 layout: LAN1..LAN3 are ports 2..4), so
+adpt_mp_port_netdev_change_notify() rejected it and every caller logged:
+
+    adpt_mp_port_netdev_change_notify[1186]:ERROR:netdev change notify with incorrect port 0
+    ssdk_dev_event[2313]:ERROR:netdev change notify failed
+
+On cmcc,pz-l8 and h3c,magic-rc3000-v3 the LAN ports hang off an RTL8367S
+driven by the DSA rtl8365mb driver.  Its PHYs are ordinary mdio devices on
+the same bus, so they have a phydev, but they are not SSDK ports: each
+lanX link up/down is a legitimate NETDEV_CHANGE that SSDK has no business
+reacting to.  Both lines appeared on every single cable insertion or
+removal, three lines at a time, with the NSS data plane unaffected.
+
+Treat a port outside the bitmap as a no-op instead of a failure, and keep
+the message at debug level.  Also bounds-check port_id first: it is used
+as a shift count below and qca_ssdk_phydev_to_port() can return values
+past SW_MAX_NR_PORT for stray phydevs.
+
+Verified with patch -p1 --dry-run against qca-ssdk 446db12b1 (the revision
+v25.12.6 pins).
+
+--- a/src/adpt/mp/adpt_mp_portctrl.c
++++ b/src/adpt/mp/adpt_mp_portctrl.c
+@@ -1182,10 +1182,20 @@
+ 
+ 	portbmp[priv->device_id] = qca_ssdk_port_bmp_get(priv->device_id);
+ 
+-	if(!(portbmp[priv->device_id] & (0x1 << port_id))) {
+-		SSDK_ERROR("netdev change notify with incorrect port %d\n",
++	/*
++	 * NETDEV_CHANGE is broadcast for every netdev on the system, and a
++	 * netdev whose phydev SSDK does not know maps to port 0.  On boards
++	 * where the LAN ports sit behind an external switch driven by another
++	 * driver (DSA / rtl8365mb), that is the normal case rather than an
++	 * error.  Returning SW_BAD_VALUE here made ssdk_dev_event() log
++	 * "netdev change notify failed" on every link flap of a port we never
++	 * owned, so treat it as a no-op instead.
++	 */
++	if(port_id >= SW_MAX_NR_PORT ||
++		!(portbmp[priv->device_id] & (0x1 << port_id))) {
++		SSDK_DEBUG("ignoring netdev change for port %d outside SSDK\n",
+ 			port_id);
+-		return SW_BAD_VALUE;
++		return SW_OK;
+ 	}
+ 
+ 	rv = _adpt_mp_port_phy_status_get(priv->device_id, port_id,

@@ -333,6 +333,39 @@ jobs:
             echo "  System.map not found under ${kd:-<none>}, symbol counts skipped"
           fi
 
+      # 400 patch demotes "netdev change notify with incorrect port %d" from
+      # SSDK_ERROR to SSDK_DEBUG.  If it silently fails to apply, every lanX
+      # link flap on the RC3000 v3 logs two ERROR lines from ssdk_dev_event()
+      # while the data plane is perfectly fine - noise that hides real errors.
+      - name: Verify the ssdk netdev-change patch applied
+        if: success()
+        run: |
+          set -uo pipefail
+          c=$(find "$GITHUB_WORKSPACE/openwrt/build_dir" -type f \
+                -path '*qca-ssdk-*/src/adpt/mp/adpt_mp_portctrl.c' 2>/dev/null | head -1 || true)
+          ko=$(find "$GITHUB_WORKSPACE/openwrt/build_dir" -type f \
+                -name 'qca-ssdk.ko' 2>/dev/null | head -1 || true)
+          echo "ssdk source: ${c:-<not found>}"
+          echo "ssdk module: ${ko:-<not found>}"
+          if [ -z "$c" ]; then
+            echo "::error::qca-ssdk source tree not found under build_dir"
+            exit 1
+          fi
+          if ! grep -q "outside SSDK" "$c"; then
+            echo "::error::qca-ssdk lacks the foreign-netdev handling - 400-adpt-mp-ignore-foreign-netdev-change.patch did not apply"
+            exit 1
+          fi
+          if grep -q "netdev change notify with incorrect port" "$c"; then
+            echo "::error::the old SSDK_ERROR string is still in adpt_mp_portctrl.c"
+            exit 1
+          fi
+          echo "  ok   400-adpt-mp-ignore-foreign-netdev-change applied"
+          # The new string is inside a runtime log-level check, so it survives
+          # into the object file even though DEBUG (3) > default level (2).
+          if [ -n "$ko" ] && ! grep -aq "outside SSDK" "$ko"; then
+            echo "::warning::qca-ssdk.ko has no 'outside SSDK' string, check the build"
+          fi
+
       # The bootloader's web recovery page does not take a .ubi.  It runs
       # `imgaddr=$fileaddr && source $imgaddr:script` on the upload, so the
       # payload has to be a FIT carrying its own flashing script; a raw ubinized
