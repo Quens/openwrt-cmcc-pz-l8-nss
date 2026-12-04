@@ -63,7 +63,7 @@ SGMII fixed 1 Gbps).
 +#define RTL8365MB_CHIP_RESET_DW8051_MASK	BIT(4)
  #define RTL8365MB_CHIP_RESET_SW_MASK	0x0002
  #define RTL8365MB_CHIP_RESET_HW_MASK	0x0001
-+
+ 
 +/* External interface line rate bypass register - one bit per external
 + * interface, indexed by the external port number with port 5 (the first
 + * external port) as the base.
@@ -135,7 +135,7 @@ SGMII fixed 1 Gbps).
 +#define RTL8365MB_SDS_OPTION_ARM_REG		0x13C0
 +#define   RTL8365MB_SDS_OPTION_ARM_KEY		0x0249
 +#define RTL8365MB_SDS_OPTION_REG		0x13C1
- 
++
 +/* Embedded DW8051 microcontroller enable, kept cleared: the vendor driver runs
 + * firmware in it to manage the SerDes link, but that firmware only duplicates
 + * what phylink already does.
@@ -182,7 +182,7 @@ SGMII fixed 1 Gbps).
  };
  
  static int rtl8365mb_phy_poll_busy(struct realtek_priv *priv)
-@@ -1030,13 +1132,391 @@
+@@ -1030,13 +1132,392 @@
  		return ret;
  
  	return 0;
@@ -209,8 +209,8 @@ SGMII fixed 1 Gbps).
 +	return regmap_write(priv->map, RTL8365MB_SDS_INDACS_CMD_REG,
 +			    RTL8365MB_SDS_INDACS_CMD_RUN_MASK |
 +			    RTL8365MB_SDS_INDACS_CMD_WR_MASK);
- }
- 
++}
++
 +static int rtl8365mb_sds_read(struct realtek_priv *priv, u16 addr, u16 *data)
 +{
 +	u32 val;
@@ -543,8 +543,8 @@ SGMII fixed 1 Gbps).
 +	if (ret)
 +		dev_err(priv->dev, "failed to force SerDes link state: %d\n",
 +			ret);
-+}
-+
+ }
+ 
 +static const struct phylink_pcs_ops rtl8365mb_pcs_ops = {
 +	.pcs_config = rtl8365mb_pcs_config,
 +	.pcs_get_state = rtl8365mb_pcs_get_state,
@@ -568,13 +568,15 @@ SGMII fixed 1 Gbps).
  static void rtl8365mb_phylink_get_caps(struct dsa_switch *ds, int port,
  				       struct phylink_config *config)
  {
++	struct realtek_priv *priv = ds->priv;
  	const struct rtl8365mb_extint *extint =
- 		rtl8365mb_get_port_extint(ds->priv, port);
-+	struct rtl8365mb *mb = ds->priv->chip_data;
+-		rtl8365mb_get_port_extint(ds->priv, port);
++		rtl8365mb_get_port_extint(priv, port);
++	struct rtl8365mb *mb = priv->chip_data;
  
  	config->mac_capabilities = MAC_SYM_PAUSE | MAC_ASYM_PAUSE |
  				   MAC_10 | MAC_100 | MAC_1000FD;
-@@ -1060,6 +1540,18 @@
+@@ -1060,6 +1541,18 @@
  
  	if (extint->supported_interfaces & RTL8365MB_PHY_INTERFACE_MODE_RGMII)
  		phy_interface_set_rgmii(config->supported_interfaces);
@@ -593,7 +595,7 @@ SGMII fixed 1 Gbps).
  }
  
  static void rtl8365mb_phylink_mac_config(struct phylink_config *config,
-@@ -1107,7 +1599,8 @@
+@@ -1107,7 +1600,8 @@
  	p = &mb->ports[port];
  	cancel_delayed_work_sync(&p->mib_work);
  
@@ -603,7 +605,7 @@ SGMII fixed 1 Gbps).
  		ret = rtl8365mb_ext_config_forcemode(priv, port, false, 0, 0,
  						     false, false);
  		if (ret)
-@@ -1137,14 +1630,46 @@
+@@ -1137,14 +1631,46 @@
  	p = &mb->ports[port];
  	schedule_delayed_work(&p->mib_work, 0);
  
@@ -652,7 +654,7 @@ SGMII fixed 1 Gbps).
  
  		return;
  	}
-@@ -1964,17 +2489,40 @@
+@@ -1964,17 +2490,40 @@
  	mb = priv->chip_data;
  	cpu = &mb->cpu;
  
@@ -693,7 +695,7 @@ SGMII fixed 1 Gbps).
  	}
  
  	/* Set up cascading IRQs */
-@@ -2126,6 +2674,7 @@
+@@ -2126,6 +2675,7 @@
  }
  
  static const struct phylink_mac_ops rtl8365mb_phylink_mac_ops = {
