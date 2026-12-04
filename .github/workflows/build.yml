@@ -223,7 +223,15 @@ jobs:
           # three of the four H3C boards, so a build without it is silently
           # LAN-less.  The DSA drivers are kernel symbols: they live in the
           # subtarget's config-default and never reach the top-level .config.
-          for sym in CONFIG_NET_DSA_QCA8K CONFIG_NET_DSA_RTL8365MB; do
+          #
+          # CONFIG_NET_DSA_RTL8365MB is the pre-5.15 name and Kconfig drops it
+          # without a warning, which is how the RC3000 v3 shipped with no
+          # lan1/lan2/lan3 for two builds while this loop stayed green: the
+          # guard was asserting the same stale string the seed carried.  All
+          # three of the 6.12 symbols are checked here, and the object file
+          # itself is verified after the build.
+          for sym in CONFIG_NET_DSA_QCA8K CONFIG_NET_DSA_REALTEK \
+                     CONFIG_NET_DSA_REALTEK_MDIO CONFIG_NET_DSA_REALTEK_RTL8365MB; do
             if grep -q "^${sym}=y" target/linux/qualcommax/ipq50xx/config-default; then
               echo "  ok   $sym (config-default)"
             else
@@ -276,6 +284,30 @@ jobs:
       - name: List what was produced
         if: success()
         run: ls -lh "$FIRMWARE" && cat "$FIRMWARE"/*.manifest | head -40
+
+      # A string in config-default only proves the seed says so.  Kconfig drops
+      # a symbol it does not know without any diagnostic, so "the seed has it"
+      # and "the kernel has it" are different claims - the RC3000 v3 shipped
+      # without lan1/lan2/lan3 for two builds on exactly that gap.  Check the
+      # object file, then look for the symbols in the linked kernel.
+      - name: Verify the switch drivers were compiled
+        if: success()
+        run: |
+          set -uo pipefail
+          for o in drivers/net/dsa/realtek/rtl8365mb.o drivers/net/dsa/qca/qca8k-8xxx.o; do
+            f=$(ls "$GITHUB_WORKSPACE"/openwrt/build_dir/target-*/linux-*/$o 2>/dev/null | head -1)
+            if [ -n "$f" ]; then
+              echo "  ok   $o ($(stat -c %s "$f") bytes)"
+            else
+              echo "::error::$o was never compiled - config seed symbol did not take effect"
+              exit 1
+            fi
+          done
+          sm=$(ls "$GITHUB_WORKSPACE"/openwrt/build_dir/target-*/linux-qualcommax_ipq50xx/linux-*/System.map 2>/dev/null | head -1)
+          if [ -n "$sm" ]; then
+            echo "  built-in rtl8365mb symbols: $(grep -c rtl8365mb "$sm" || true)"
+            echo "  built-in qca8k symbols   : $(grep -c qca8k "$sm" || true)"
+          fi
 
       # The bootloader's web recovery page does not take a .ubi.  It runs
       # `imgaddr=$fileaddr && source $imgaddr:script` on the upload, so the
