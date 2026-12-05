@@ -201,6 +201,11 @@ bootloader 写的 UBI（`-74 EUCLEAN`）。8 是补丁作者在自己 V2 板子�
 | `h3c_magic-rc3000-v2` | RC3000 v2 | QCA8337，复位 GPIO39 | `qca-ssdk` |
 | `h3c_magic-rc3000-v3` | RC3000 v3 | RTL8367S @0x1d | mainline DSA |
 
+**发布固件里 RC3000 按板子丝印的硬件版本命名，和这里的 v 号错位**：v2 是
+`HW-A`，v1 是 `HW-B`，v3 是 `HW-C`（例如
+`...-h3c_magic-rc3000-HW-A-squashfs-sysupgrade.bin`）。构建时才改名，profile 与
+sysupgrade 元数据仍是 v 号，刷机不受影响。
+
 **要先刷 [FlyFish-go 的 U-Boot](https://github.com/FlyFish-go/IPQ50XX-Uboot)**，
 之后才是普通的 `sysupgrade`——原厂 U-Boot 的网页升级只收带 H3C 校验头的 FIT，
 本树不生成那种包。构建：
@@ -595,6 +600,7 @@ po/              LuCI 翻译源（编译成 files/ 下的 .lmo）
 openwrt/
   0001-*.patch   对 OpenWrt 已有文件的修改（PZ-L8）
   0002-*.patch   同上，H3C Magic 四个设备
+  0004-*.patch   内核打开 CONFIG_NET_CLS_ACT，否则 qca-nss-qdisc 链接不了
   tree/          OpenWrt 没有的文件，原样拷贝
   feeds/         给其他 feed 里的包打的补丁，feeds 装好之后再拷贝
 scripts/setup.sh 把以上全部应用到一棵干净的源码树

@@ -411,6 +411,52 @@ jobs:
           build_fit "$FIRMWARE/$BASE-uboot-recovery-116m.fit" "$MIBIB"
           ls -lh "$FIRMWARE"/*-uboot-recovery*.fit
 
+      # The repo's profile names say v1/v2/v3, but the boards people actually
+      # hold are silkscreened HW-A/HW-B/HW-C - and the mapping is not in order:
+      #
+      #   repo profile rc3000-v2  ->  HW-A
+      #   repo profile rc3000-v1  ->  HW-B
+      #   repo profile rc3000-v3  ->  HW-C
+      #
+      # Rename the images so a download says which hardware it is for, and fail
+      # if any old name survives or a revision is missing.  Only the file names
+      # change: the profile, the DTS compatible and the sysupgrade metadata keep
+      # v1/v2/v3, and those are what `sysupgrade -n` matches against, so
+      # flashing is unaffected.
+      - name: Rename the H3C images to their hardware revision
+        if: success()
+        run: |
+          set -eu
+          cd "$FIRMWARE"
+          shopt -s nullglob
+          for f in *h3c_magic-rc3000-*; do
+            n=$(printf '%s\n' "$f" | sed \
+                  -e 's/-rc3000-v2/-rc3000-HW-A/' \
+                  -e 's/-rc3000-v1/-rc3000-HW-B/' \
+                  -e 's/-rc3000-v3/-rc3000-HW-C/')
+            [ "$n" = "$f" ] || { echo "  $f -> $n"; mv -f "$f" "$n"; }
+          done
+
+          # nullglob is on, so an unmatched glob expands to nothing instead of
+          # staying literal.  Do not pipe those into `ls`: with no arguments ls
+          # lists the whole directory and every check below would pass.
+          for f in *h3c_magic-rc3000-v[123]*; do
+            echo "::error::old revision name survived the rename: $f"
+            exit 1
+          done
+          for hw in HW-A HW-B HW-C; do
+            found=
+            for f in *h3c_magic-rc3000-$hw-squashfs-sysupgrade.bin; do
+              found=$f
+              break
+            done
+            if [ -z "$found" ]; then
+              echo "::error::no sysupgrade image for rc3000-$hw"
+              exit 1
+            fi
+          done
+          printf '  %s\n' *h3c_magic-rc3000-*
+
       # OpenWrt writes sha256sums over everything in the output directory,
       # including images this release does not ship (the H3C initramfs among
       # them) and build metadata nobody downloads.  Rewrite it over the exact
@@ -445,9 +491,14 @@ jobs:
             echo "| \`*cmcc_pz-l8-squashfs-factory.ubi\` | PZ-L8 | a forced \`sysupgrade -n -F\` from a vendor image, which writes it with \`ubiformat\` |"
             echo "| \`*cmcc_pz-l8-initramfs-uImage.itb\` | PZ-L8 | boots from RAM without touching flash, for recovery |"
             echo "| \`*h3c_magic-nx30-*\` | H3C Magic NX30 | \`sysupgrade -n\`, or \`-F\` the factory.ubi from stock firmware |"
-            echo "| \`*h3c_magic-rc3000-v1-*\` | H3C Magic RC3000 v1 | same |"
-            echo "| \`*h3c_magic-rc3000-v2-*\` | H3C Magic RC3000 v2 | same |"
-            echo "| \`*h3c_magic-rc3000-v3-*\` | H3C Magic RC3000 v3 | same |"
+            echo "| \`*h3c_magic-rc3000-HW-A-*\` | H3C Magic RC3000 **HW-A** (repo profile v2) | same |"
+            echo "| \`*h3c_magic-rc3000-HW-B-*\` | H3C Magic RC3000 **HW-B** (repo profile v1) | same |"
+            echo "| \`*h3c_magic-rc3000-HW-C-*\` | H3C Magic RC3000 **HW-C** (repo profile v3) | same |"
+            echo
+            echo "The RC3000 file names use the hardware revision on the board,"
+            echo "HW-A/HW-B/HW-C, not the repo profile number: v2 is HW-A, v1 is"
+            echo "HW-B, v3 is HW-C.  The image itself still reports the v-number,"
+            echo "which is what \`sysupgrade\` checks."
             echo
             echo "PZ-L8 default LAN address is **192.168.10.1**. The H3C boards are"
             echo "flashed with the FlyFish-go U-Boot in place; see [docs/H3C.md](docs/H3C.md)."

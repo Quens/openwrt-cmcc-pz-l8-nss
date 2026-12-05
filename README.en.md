@@ -248,6 +248,13 @@ WAN on the internal GE PHY (not behind the switch) and LAN on an external switch
 | `h3c_magic-rc3000-v2` | RC3000 v2 | QCA8337, reset GPIO39 | `qca-ssdk` |
 | `h3c_magic-rc3000-v3` | RC3000 v3 | RTL8367S @0x1d | mainline DSA |
 
+**In the published images the RC3000 files are named after the hardware
+revision printed on the board, which is offset from the v-numbers here**: v2 is
+`HW-A`, v1 is `HW-B`, v3 is `HW-C` (e.g.
+`...-h3c_magic-rc3000-HW-A-squashfs-sysupgrade.bin`). The rename happens at
+build time; the profile and the sysupgrade metadata keep the v-number, so
+flashing is unaffected.
+
 **Flash [FlyFish-go's U-Boot](https://github.com/FlyFish-go/IPQ50XX-Uboot) first**,
 then it is a plain `sysupgrade` — the stock U-Boot's web updater only accepts a FIT
 behind an H3C header, which this tree does not produce. Build:
@@ -685,6 +692,7 @@ po/              LuCI translation source (compiled into the .lmo under files/)
 openwrt/
   0001-*.patch   changes to files OpenWrt already ships (PZ-L8)
   0002-*.patch   same, for the four H3C Magic profiles
+  0004-*.patch   turns on CONFIG_NET_CLS_ACT, without which qca-nss-qdisc cannot link
   tree/          files OpenWrt does not have, copied in place
   feeds/         patches for packages from other feeds, copied once the feeds
                  exist
